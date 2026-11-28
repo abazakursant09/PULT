@@ -125,8 +125,34 @@ jobs:
           lready() { c="$1"; for a in $(seq 1 45); do if [ "$(docker exec -u postgres "$c" psql -U postgres -tAc 'SELECT 1' 2>/dev/null || true)" = 1 ]; then [ "$(docker exec -u postgres "$c" psql -U postgres -tAc 'SELECT pg_is_in_recovery()' 2>/dev/null || echo t)" = f ] && return 0; fi; sleep 2; done; echo "FAIL: $c not ready (crash/recovery)"; docker logs "$c" --tail 60 2>&1 | sed 's/^/log: /' || true; exit 1; }
           cur_seg() { docker exec -u postgres "$1" psql -U postgres -tAc 'SELECT pg_walfile_name(pg_current_wal_lsn())' 2>/dev/null || echo ''; }
           fcount() { docker exec -u postgres "$1" psql -U postgres -tAc 'SELECT failed_count FROM pg_stat_archiver' 2>/dev/null || echo err; }
+          # Initialize a fresh synthetic PGDATA before enabling the archiver: the image's
+          # temporary init server must never try to push WAL before stanza-create.
+          # No S3 configuration, shared mounts, or network on the bootstrap container.
+          init_src() {
+            local init="$1-init" volume="$2" ready=0
+            case "$volume" in pitr_ext_*) ;; *) echo "FAIL: unexpected bootstrap volume"; exit 1 ;; esac
+            if docker volume inspect "$volume" >/dev/null 2>&1; then
+              echo "FAIL: bootstrap requires a fresh volume: $volume"; exit 1
+            fi
+            docker run -d --name "$init" --network none \
+              -v "$volume":/var/lib/postgresql/data -e POSTGRES_PASSWORD="$PGPW" \
+              -e POSTGRES_DB=business_pult pult-pitr:ci postgres -c archive_mode=off >/dev/null
+            for k in $(seq 1 60); do
+              # PID 1 is postgres only after the entrypoint finishes the temporary init server.
+              if docker exec "$init" sh -ec 'test "$(cat /proc/1/comm)" = postgres; exec pg_isready -U postgres' >/dev/null 2>&1; then
+                ready=1; break
+              fi
+              sleep 1
+            done
+            if [ "$ready" != 1 ]; then echo "FAIL: bootstrap not ready: $init"; docker logs --tail 60 "$init"; exit 1; fi
+            test "$(docker exec -u postgres "$init" psql -X -U postgres -d business_pult -tAc 'SHOW archive_mode')" = off
+            docker stop --time 15 "$init" >/dev/null
+            test "$(docker inspect --format '{{.State.ExitCode}}' "$init")" = 0
+            docker rm "$init" >/dev/null
+          }
           # start an async PITR source: $1=name $2=repo-path(with leading slash) $3=volume
           start_src() {
+            init_src "$1" "$3"
             docker run -d --name "$1" --network pitrnet-ext \
               -e PGBACKREST_REPO1_S3_KEY="$S3_KEY" -e PGBACKREST_REPO1_S3_KEY_SECRET="$S3_SECRET" -e PGBACKREST_REPO1_CIPHER_PASS="$CIPHER_PASS" \
               -e PGBACKREST_REPO1_PATH="$2" -e PGBACKREST_STANZA=pult $MNT -v "$3":/var/lib/postgresql/data \
@@ -134,6 +160,7 @@ jobs:
               -e POSTGRES_PASSWORD="$PGPW" -e POSTGRES_DB=business_pult pult-pitr:ci postgres -c config_file=/etc/postgresql/postgresql.conf >/dev/null
             for k in $(seq 1 60); do docker exec "$1" pg_isready -U postgres >/dev/null 2>&1 && break || sleep 2; done
             lready "$1"
+            test "$(docker exec -u postgres "$1" psql -X -U postgres -d business_pult -tAc 'SHOW archive_mode')" = on
             docker exec -u postgres -e PGBACKREST_REPO1_PATH="$2" "$1" pgbackrest --stanza=pult stanza-create
             docker exec -u postgres -e PGBACKREST_REPO1_PATH="$2" "$1" pgbackrest --stanza=pult --type=full backup
           }
@@ -423,6 +450,7 @@ jobs:
         if: always()
         run: |
           docker unpause minio 2>/dev/null || true
+          for src in probe longsrc concsrc rsrc csrc esrc corsrc; do docker rm -f "$src-init" 2>/dev/null || true; done
           docker rm -f minio probe longsrc concsrc ctgtA ctgtB rsrc csrc esrc rtgt rtgt2 corsrc $(docker ps -aq --filter 'name=cor_') 2>/dev/null || true
           docker volume rm $(docker volume ls -q | grep -E '^pitr_ext_') 2>/dev/null || true
           docker network rm pitrnet-ext 2>/dev/null || true

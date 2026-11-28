@@ -27,9 +27,10 @@ RUN apk add --no-cache \
       xz-dev=5.8.4-r0 \
       xz-libs=5.8.4-r0 \
       lz4-dev=1.10.0-r1 \
-      libxml2-dev=2.13.9-r3 \
+      libxml2-dev=2.13.9-r5 \
       bzip2-dev=1.0.8-r6 \
-      zstd-dev=1.5.7-r2 \
+      zstd-dev=1.6.0-r1 \
+      zstd-libs=1.6.0-r1 \
       yaml-dev=0.2.5-r2
 # PG16/libpq parity evidence + fail-closed gate: prove we link the base's PG16 libpq and that
 # NO postgresql18 dev package is present.
@@ -60,10 +61,10 @@ RUN apk add --no-cache \
       libssl3=3.5.9-r1 \
       libcrypto3=3.5.9-r1 \
       lz4-libs=1.10.0-r1 \
-      libxml2=2.13.9-r3 \
+      libxml2=2.13.9-r5 \
       zlib=1.4-r0 \
       xz-libs=5.8.4-r0 \
-      zstd-libs=1.5.7-r2
+      zstd-libs=1.6.0-r1
 COPY --from=builder /usr/bin/pgbackrest /usr/bin/pgbackrest
 # PITR runner scripts baked in (self-contained; no host bind mount of code at runtime).
 COPY --chmod=0755 restore.sh status.sh /usr/local/bin/
