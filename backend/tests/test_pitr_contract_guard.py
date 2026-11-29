@@ -99,22 +99,29 @@ def test_dockerfile_libxml2_build_runtime_versions_match():
 
 
 def test_dockerfile_libxml2_uses_reviewed_available_revision():
-    """21Nov2026: fail-closed CI found the signed Alpine dev revision is now r3."""
+    """28Nov2026: the signed Alpine v3.24 index provides r5 for both packages."""
     df = _code(_r(DOCKERFILE))
     for package in ("libxml2-dev", "libxml2"):
-        assert re.findall(rf"(?<![\w-]){package}=([^\s\\]+)", df) == ["2.13.9-r3"], package
+        assert re.findall(rf"(?<![\w-]){package}=([^\s\\]+)", df) == ["2.13.9-r5"], package
 
 
 def test_compression_build_runtime_versions_match():
     """Direct and libxml2-transitive compression libs stay aligned in both stages."""
     stages = _code(_r(DOCKERFILE)).split("FROM ")[1:]
     assert len(stages) == 2
-    for dev, runtime in (("zlib-dev", "zlib"), ("xz-dev", "xz-libs")):
+    for dev, runtime in (("zlib-dev", "zlib"), ("xz-dev", "xz-libs"), ("zstd-dev", "zstd-libs")):
         def versions(stage, package):
             return re.findall(rf"(?<![\w-]){package}=([0-9][0-9A-Za-z.]*-r[0-9]+)\b", stage)
         pins = [versions(stages[0], dev), versions(stages[0], runtime), versions(stages[1], runtime)]
         assert all(len(pin) == 1 for pin in pins), pins
         assert len({pin[0] for pin in pins}) == 1, pins
+
+
+def test_dockerfile_zstd_uses_reviewed_available_revision():
+    """Matching obsolete zstd pins must not make a broken build look valid."""
+    df = _code(_r(DOCKERFILE))
+    assert re.findall(r"(?<![\w-])zstd-dev=([^\s\\]+)", df) == ["1.6.0-r1"]
+    assert re.findall(r"(?<![\w-])zstd-libs=([^\s\\]+)", df) == ["1.6.0-r1", "1.6.0-r1"]
 
 
 def test_postgresql_conf_valid_and_no_secrets():

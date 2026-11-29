@@ -103,6 +103,24 @@ def test_probe_present():
     assert "not in pg_wal" in m, "probe must physically assert exact segs retained in pg_wal"
 
 
+def test_fresh_postgres_bootstrap_precedes_archiving_and_backup():
+    w = _r(EXT)
+    m = _code(_matrix(w))
+    init = m.split("init_src() {", 1)[1].split("start_src() {", 1)[0]
+    start = m.split("start_src() {", 1)[1].split("baseline_offsite() {", 1)[0]
+    assert init.index('docker volume inspect "$volume"') < init.index('docker run -d --name "$init" --network none')
+    assert 'pult-pitr:ci postgres -c archive_mode=off' in init
+    assert 'PGBACKREST' not in init and 'pitrnet-ext' not in init
+    assert 'for k in $(seq 1 60)' in init and 'cat /proc/1/comm' in init
+    order = [
+        "SHOW archive_mode", "docker stop --time 15", "'{{.State.ExitCode}}'", 'docker rm "$init"',
+    ]
+    assert all(init.index(a) < init.index(b) for a, b in zip(order, order[1:]))
+    source_order = ['init_src "$1" "$3"', 'docker run -d', "SHOW archive_mode", 'stanza-create', '--type=full backup']
+    assert all(start.index(a) < start.index(b) for a, b in zip(source_order, source_order[1:]))
+    assert 'docker rm -f "$src-init"' in w.split("name: Teardown", 1)[1]
+
+
 def test_long_outage_measured():
     m = _matrix(_r(EXT))
     assert "LONG async S3 outage" in m
