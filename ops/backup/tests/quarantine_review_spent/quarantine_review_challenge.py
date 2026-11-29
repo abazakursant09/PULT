@@ -15,6 +15,9 @@ else:
 
 PURPOSE = "pult.synthetic.quarantine.custody-review.v1"
 RESULT = "CURRENT_INDEPENDENT_HEAD"
+RECOVERY_PURPOSE = "pult.synthetic.quarantine.post-restore-review.v1"
+RECOVERY_RESULT = "INDEPENDENTLY_RECONCILED_AFTER_RESTORE"
+_RESULTS={PURPOSE:RESULT,RECOVERY_PURPOSE:RECOVERY_RESULT}
 
 
 @dataclass(frozen=True)
@@ -23,16 +26,18 @@ class Challenge:
     scope: Scope
 
 
-def payload(challenge):
+def payload(challenge, *, purpose=PURPOSE):
     if type(challenge) is not Challenge or not valid_nonce(challenge.nonce) or not valid_scope(challenge.scope):
         raise ValueError("invalid challenge")
-    return json.dumps({"purpose":PURPOSE,"nonce":challenge.nonce,"scope":asdict(challenge.scope),
-                       "result":RESULT},sort_keys=True,separators=(",",":"),ensure_ascii=True).encode("ascii")
+    if type(purpose) is not str or purpose not in _RESULTS:
+        raise ValueError("unknown challenge domain")
+    return json.dumps({"purpose":purpose,"nonce":challenge.nonce,"scope":asdict(challenge.scope),
+                       "result":_RESULTS[purpose]},sort_keys=True,separators=(",",":"),ensure_ascii=True).encode("ascii")
 
 
-def attest(key, challenge, held_scope):
+def attest(key, challenge, held_scope, *, purpose=PURPOSE):
     """Synthetic witness: caller supplies scope from its own held, immutable state."""
-    data=payload(challenge)
+    data=payload(challenge,purpose=purpose)
     if not valid_scope(held_scope) or held_scope!=challenge.scope:
         raise ValueError("custodian cannot confirm exact held state")
     return key.sign(data)
@@ -40,11 +45,14 @@ def attest(key, challenge, held_scope):
 
 class Reviewer:
     """Pin a public key once, issue one local challenge at a time; restart denies old replies."""
-    def __init__(self, pinned_public_key, *, clock=monotonic, ttl=15):
+    def __init__(self, pinned_public_key, *, clock=monotonic, ttl=15, purpose=PURPOSE):
         self._key=Ed25519PublicKey.from_public_bytes(pinned_public_key)
         if type(ttl) is not int or not 0<ttl<=60:
             raise ValueError("invalid challenge ttl")
+        if type(purpose) is not str or purpose not in _RESULTS:
+            raise ValueError("unknown challenge domain")
         self._clock,self._ttl=clock,ttl
+        self._purpose=purpose
         self._pending=None
         self._lock=Lock()
 
@@ -71,8 +79,8 @@ class Reviewer:
             if type(signature) is not bytes or len(signature)!=64:
                 return None
             try:
-                self._key.verify(signature,payload(challenge))
+                self._key.verify(signature,payload(challenge,purpose=self._purpose))
             except InvalidSignature:
                 return None
             self._pending=None
-            return Evidence(challenge.scope,challenge.nonce,RESULT)
+            return Evidence(challenge.scope,challenge.nonce,_RESULTS[self._purpose])
