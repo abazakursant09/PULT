@@ -21,29 +21,33 @@ def child():
     from independent_spent import inspect_or_spend
     from spent_marker import StorePin
     arg=json.loads(sys.stdin.buffer.read(4096))
+    if arg.get("strict_umask") is True:
+        os.umask(0o777)
     print(inspect_or_spend(arg["path"],StorePin(**arg["pin"]),arg["operation"],arg["binding"],write=arg["write"]))
 
 
-def run_actor(uid,path,pin,operation,binding,write):
-    content={"path":str(path),"pin":asdict(pin),"operation":operation,"binding":binding,"write":write}
+def run_actor(uid,path,pin,operation,binding,write,*,strict_umask=False):
+    content={"path":str(path),"pin":asdict(pin),"operation":operation,"binding":binding,"write":write,
+             "strict_umask":strict_umask}
     process=subprocess.run([sys.executable,"-I","-S","-B","-c",
         "import sys;sys.path.insert(0,sys.argv[1]);from independent_spent_native_proof import child;child()",
         str(HERE)],cwd=HERE,user=uid,group=uid,extra_groups=[],input=json.dumps(content),text=True,
         capture_output=True,timeout=10,env={"PATH":"/usr/bin:/bin","LANG":"C"})
     answer=process.stdout.strip()
-    if process.returncode or answer not in ("READY","SPENT","UNKNOWN","RECORDED"):
+    if process.returncode or answer not in ("READY","PREPARED","SPENT","UNKNOWN","RECORDED"):
         raise RuntimeError("synthetic_spent_actor_unproven")
     return answer
 
 
 def prove():
-    assert os.geteuid()==0 and sys.platform.startswith("linux") and __debug__
+    if not sys.platform.startswith("linux") or os.geteuid()!=0 or not __debug__:
+        raise RuntimeError("synthetic_linux_root_without_optimization_required")
     completed={}
     with tempfile.TemporaryDirectory(prefix="pult-dual-spent-proof-") as scratch:
         root=Path(scratch)
         root.chmod(0o755)
         for case in ("rollback_primary","rollback_witness","missing_before_first","missing_witness_file","missing_witness_store",
-                     "different_binding","partial_write","race"):
+                     "different_binding","partial_write","strict_umask","race"):
             operation=str(uuid.uuid4())
             binding=hashlib.sha256(("synthetic:"+case).encode()).hexdigest()
             ready=("READY "+operation+":"+binding+"\n").encode()
@@ -62,7 +66,7 @@ def prove():
                 pins[uid]=store_pin(directory)
 
             def own(uid,operation,binding,write):
-                return run_actor(uid,paths[uid],pins[uid],operation,binding,write)
+                return run_actor(uid,paths[uid],pins[uid],operation,binding,write,strict_umask=case=="strict_umask")
 
             def primary(*args): return own(PRIMARY,*args)
             def witness(*args): return own(WITNESS,*args)
@@ -73,6 +77,7 @@ def prove():
                 return verdict["disposition"]
 
             first=paths[PRIMARY]/(operation+".spent")
+            intent=paths[PRIMARY]/(operation+".intent")
             second=paths[WITNESS]/(operation+".spent")
             assert run_actor(PRIMARY,paths[WITNESS],pins[WITNESS],operation,binding,True)=="UNKNOWN"
             if case=="missing_before_first":
@@ -94,17 +99,25 @@ def prove():
                         raise OSError("synthetic lost acknowledgement")
                     return observed
                 assert run(lose_ack)=="HOLD_WRITE_UNCONFIRMED"
-                assert second.read_bytes()==spent and not first.exists()
+                assert second.read_bytes()==spent and not first.exists() and intent.is_file()
                 assert run()=="HOLD_STATE_MISMATCH"
-                completed[case]="HOLD_STATE_MISMATCH"
+                second.unlink()  # Restore only the witness to READY after the lost acknowledgement.
+                assert run()=="HOLD_STATE_MISMATCH" and not first.exists() and not second.exists()
+                completed[case]="HOLD_STATE_MISMATCH_AFTER_WITNESS_ROLLBACK"
                 continue
             assert run()=="SIMULATION_RECORDED" and run()=="HOLD_ALREADY_SPENT"
             assert first.read_bytes()==second.read_bytes()==spent
+            if case=="strict_umask":
+                assert all((item.stat().st_mode&0o777)==0o600 for item in (first,second,intent))
+                completed[case]="both_confirmed_readable"
+                continue
             if case.startswith("rollback_"):
                 uid=PRIMARY if case=="rollback_primary" else WITNESS
                 selected=first if uid==PRIMARY else second
                 # Initial snapshot contained only READY; roll back just this fixture in place.
                 selected.unlink()
+                if uid==PRIMARY:
+                    intent.unlink()
                 assert store_pin(paths[uid])==pins[uid]
                 assert (paths[uid]/(operation+".ready")).read_bytes()==ready
                 expected="HOLD_STATE_MISMATCH"

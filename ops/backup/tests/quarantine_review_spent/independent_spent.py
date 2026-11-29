@@ -29,6 +29,8 @@ def inspect_or_spend(path,pin,operation,binding,*,write=False):
     """Called under that store's UID. Missing enrolment never becomes READY."""
     if type(pin) is not StorePin or not hasattr(os,"O_NOFOLLOW"):
         return "UNKNOWN"
+    if write is not False and write is not True and write not in ("prepare","finish"):
+        return "UNKNOWN"
     directory=-1
     try:
         expected=_payload(operation,binding)
@@ -41,17 +43,28 @@ def inspect_or_spend(path,pin,operation,binding,*,write=False):
         try:
             spent=_read_exact(directory,operation+".spent",b"SPENT "+expected,pin.uid)
         except FileNotFoundError:
-            if not write:
-                return "READY"
+            pass
         else:
             return "SPENT" if spent else "UNKNOWN"
-        fd=os.open(operation+".spent",os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600,dir_fd=directory)
+        try:
+            prepared=_read_exact(directory,operation+".intent",b"PREPARED "+expected,pin.uid)
+            if not prepared:
+                return "UNKNOWN"
+        except FileNotFoundError:
+            prepared=False
+        if write is False:
+            return "PREPARED" if prepared else "READY"
+        if (write=="finish")!=prepared:
+            return "UNKNOWN"
+        suffix,prefix=(".intent",b"PREPARED ") if write=="prepare" else (".spent",b"SPENT ")
+        fd=os.open(operation+suffix,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600,dir_fd=directory)
         with os.fdopen(fd,"wb") as marker:
-            marker.write(b"SPENT "+expected)
+            os.fchmod(marker.fileno(),0o600)
+            marker.write(prefix+expected)
             marker.flush()
             os.fsync(marker.fileno())
         os.fsync(directory)
-        return "RECORDED"
+        return "RECORDED" if _read_exact(directory,operation+suffix,prefix+expected,pin.uid) else "UNKNOWN"
     except (OSError,ValueError):
         return "UNKNOWN"
     finally:
@@ -60,12 +73,12 @@ def inspect_or_spend(path,pin,operation,binding,*,write=False):
 
 
 def exercise(operation,binding,primary,independent):
-    """Use separately trusted actors; mark independent state first. All results are simulation-only."""
+    """Persist a primary intent before any spend. Both confirmations precede success."""
     result={"disposition":"HOLD_STATE_UNAVAILABLE","release_authorized":False}
     try:
         _payload(operation,binding)
         a,b=primary(operation,binding,False),independent(operation,binding,False)
-        if a not in ("READY","SPENT") or b not in ("READY","SPENT"):
+        if a not in ("READY","PREPARED","SPENT") or b not in ("READY","SPENT"):
             return result
         if a!=b:
             result["disposition"]="HOLD_STATE_MISMATCH"
@@ -73,7 +86,9 @@ def exercise(operation,binding,primary,independent):
             result["disposition"]="HOLD_ALREADY_SPENT"
         else:
             result["disposition"]="HOLD_WRITE_UNCONFIRMED"
-            if independent(operation,binding,True)=="RECORDED" and primary(operation,binding,True)=="RECORDED":
+            if (primary(operation,binding,"prepare")=="RECORDED"
+                    and independent(operation,binding,True)=="RECORDED"
+                    and primary(operation,binding,"finish")=="RECORDED"):
                 result["disposition"]="SIMULATION_RECORDED"
     except (OSError,ValueError,RuntimeError):
         pass
