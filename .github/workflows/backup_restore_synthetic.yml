@@ -40,6 +40,9 @@ on:
       - docs/working-journal-v2-namespace.md
       - backend/tests/test_erasure_anchor.py
       - backend/tests/test_erasure_anchor_process.py
+      - backend/tests/test_erasure_quarantine_replay.py
+      - backend/tests/test_erasure_replay_fence.py
+      - backend/tests/test_erasure_replay_reconciliation.py
       - backend/tests/test_erasure_identity.py
       - backend/tests/test_erasure_identity_process.py
       - backend/tests/test_erasure_identity_ci.py
@@ -96,6 +99,9 @@ on:
       - docs/working-journal-v2-namespace.md
       - backend/tests/test_erasure_anchor.py
       - backend/tests/test_erasure_anchor_process.py
+      - backend/tests/test_erasure_quarantine_replay.py
+      - backend/tests/test_erasure_replay_fence.py
+      - backend/tests/test_erasure_replay_reconciliation.py
       - backend/tests/test_erasure_identity.py
       - backend/tests/test_erasure_identity_process.py
       - backend/tests/test_erasure_identity_ci.py
@@ -150,6 +156,7 @@ jobs:
         run: |
           pip install --require-hashes -r requirements-ci.lock
           python -m pytest tests/test_backup_restore_contract_guard.py tests/test_backup_verifier.py tests/test_restore_erasure_checkpoint.py tests/test_erasure_journal.py tests/test_erasure_journal_s3.py tests/test_erasure_anchor.py tests/test_erasure_anchor_process.py tests/test_erasure_custodian.py tests/test_erasure_custodian_host.py -q
+          python -m pytest tests/test_erasure_quarantine_replay.py tests/test_erasure_replay_fence.py tests/test_erasure_replay_reconciliation.py -q
 
       - name: Working v2 namespace contract (socket-free, no admission)
         run: python -B -m pytest backend/tests/test_working_journal_v2.py backend/tests/test_working_journal_v2_ci.py -q

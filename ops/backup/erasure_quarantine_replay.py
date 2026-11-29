@@ -1,0 +1,243 @@
+"""Offline operator replay stage for the reviewed synthetic account shape.
+
+No restore admission, cloud integration, connection opening or production
+purge. The caller already holds the sole local PostgreSQL connection; new
+connections must have been disabled by the quarantine owner before replay.
+"""
+from dataclasses import dataclass
+import asyncio
+import hashlib
+import re
+from uuid import UUID
+
+from ops.backup.erasure_custodian import UnixAnchoredJournal
+from ops.backup.erasure_journal import Head, JournalError, canonical, decode
+from ops.backup.erasure_replay_fence import Reservation
+from ops.backup.erasure_replay_fence_ipc import UnixReplayFenceClient
+
+SCOPE = "synthetic_quarantine_replay_v1"
+DATABASE = "pult_rollback_fixture"
+SCHEMA = "acl1a2b3c4d01"
+MAX_FIXTURE_ROWS = 256
+
+OWNERS = {
+    "users": "id=$1",
+    "workspaces": "owner_user_id=$1",
+    "marketplace_accounts": ("workspace_id IN "
+                             "(SELECT id FROM workspaces WHERE owner_user_id=$1)"),
+    "marketplace_stores": ("marketplace_account_id IN (SELECT a.id FROM marketplace_accounts a "
+                           "JOIN workspaces w ON a.workspace_id=w.id WHERE w.owner_user_id=$1)"),
+    "imported_finance_rows": "user_id=$1",
+    "decisions": "user_id=$1",
+}
+TABLE_NAMES = re.compile(r"[a-z][a-z0-9_]{0,62}\Z")
+
+
+class ReplayBlocked(RuntimeError):
+    """Only non-sensitive static reason codes are exposed."""
+
+
+def require(condition, reason):
+    if not condition:
+        raise ReplayBlocked(reason)
+
+
+class CurrentCustodianHead:
+    """Only current observations; no journal writer credential or mutation API."""
+
+    def __init__(self, socket_path, *, custodian_uid, generation, location):
+        self._client = UnixAnchoredJournal(socket_path, custodian_uid=custodian_uid,
+                                          scope=SCOPE, generation=generation, location=location,
+                                          writer=None)
+
+    async def require_exact(self, head):
+        try:
+            outcome = await asyncio.to_thread(self._client.observe, current=True)
+        except (JournalError, OSError, ValueError):
+            raise ReplayBlocked("custodian_current_unavailable") from None
+        require(outcome.status == "OBSERVED_ONLY" and type(outcome.observed) is Head,
+                "custodian_current_unavailable")
+        require(outcome.observed == head, "custodian_current_head_mismatch")
+
+
+def uuid4(value):
+    if type(value) is not str:
+        return False
+    try:
+        parsed = UUID(value)
+    except ValueError:
+        return False
+    return str(parsed) == value and parsed.version == 4
+
+
+@dataclass(frozen=True, repr=False)
+class Authority:
+    """Inputs pinned by the synthetic fixture authority, outside backup/DB."""
+    head: Head
+    subject_id: str
+    account_id: str
+    protected_account_id: str
+    cluster_id: str
+
+    def __post_init__(self):
+        require(type(self.head) is Head and
+                all(uuid4(x) for x in (self.subject_id, self.account_id, self.protected_account_id)) and
+                len({self.subject_id, self.account_id, self.protected_account_id}) == 3 and
+                type(self.cluster_id) is str and bool(re.fullmatch(r"[1-9][0-9]{0,19}", self.cluster_id)),
+                "invalid_fixture_authority")
+
+
+def validate_history(body, authority):
+    require(type(authority) is Authority, "invalid_fixture_authority")
+    history = decode(body, SCOPE)
+    history.require_floor(authority.head)
+    require(history.head == authority.head and len(history.events) == 2, "not_exact_completed_head")
+    intent, completion = history.events
+    require(intent["phase"] == "intent" and completion["phase"] == "complete" and
+            intent["purge_id"] == completion["purge_id"] and
+            intent["subject_id"] == completion["subject_id"] == authority.subject_id,
+            "subject_not_authorized")
+
+
+FENCE = """
+SELECT current_database()=$1 AND current_setting('listen_addresses')=''
+ AND inet_server_addr() IS NULL AND NOT pg_is_in_recovery()
+ AND (SELECT system_identifier::text FROM pg_control_system())=$2
+ AND (SELECT NOT datallowconn FROM pg_database WHERE datname=current_database())
+ AND NOT EXISTS (SELECT 1 FROM pg_stat_activity
+    WHERE datname=current_database() AND pid<>pg_backend_pid())
+"""
+TABLES = "SELECT tablename FROM pg_tables WHERE schemaname='public' ORDER BY tablename"
+CONFLICT = """
+SELECT EXISTS(
+ SELECT 1 FROM imported_finance_rows f
+ LEFT JOIN marketplace_stores s ON s.id=f.marketplace_store_id
+ LEFT JOIN marketplace_accounts sa ON sa.id=s.marketplace_account_id
+ LEFT JOIN workspaces sw ON sw.id=sa.workspace_id
+ LEFT JOIN marketplace_accounts fa ON fa.id=f.marketplace_account_id
+ LEFT JOIN workspaces fw ON fw.id=fa.workspace_id
+ WHERE (f.user_id=$1 AND
+         (f.product_id IS NOT NULL OR sw.owner_user_id IS DISTINCT FROM $1
+          OR fw.owner_user_id IS DISTINCT FROM $1 OR sa.id IS DISTINCT FROM fa.id))
+    OR (f.user_id IS DISTINCT FROM $1 AND (sw.owner_user_id=$1 OR fw.owner_user_id=$1))
+)
+"""
+
+
+async def _digest_protected(conn, tables, account_id):
+    result = hashlib.sha256()
+    for table in tables:
+        predicate = OWNERS.get(table)
+        if predicate:
+            condition, args = f"WHERE ({predicate}) IS NOT TRUE", (account_id,)
+        else:
+            condition, args = "", ()
+        data = await conn.fetchval(
+            f'SELECT COALESCE(jsonb_agg(row_value ORDER BY row_value::text COLLATE "C")::text, \'[]\') '
+            f'FROM (SELECT to_jsonb(t) AS row_value FROM public."{table}" t {condition}) rows', *args)
+        require(len(data) <= 1024 * 1024, "fixture_payload_too_large")
+        result.update(table.encode() + b"\0" + data.encode() + b"\0")
+    return result.digest()
+
+
+async def replay_quarantined(conn, journal_body, authority, *, custodian):
+    """Observation-only synthetic reference; not the fenced path."""
+    require(type(custodian) is CurrentCustodianHead, "independent_custodian_required")
+    require(type(authority) is Authority, "invalid_fixture_authority")
+    # Do not touch the DB when a previously valid local receipt is no longer latest.
+    async def verify():
+        await custodian.require_exact(authority.head)
+    return await _apply(conn, journal_body, authority, verify)
+
+
+def replay_binding(authority, database_oid):
+    require(type(authority) is Authority and type(database_oid) is str
+            and bool(re.fullmatch(r"[1-9][0-9]{0,9}",database_oid)), "invalid_replay_target")
+    return hashlib.sha256(canonical({
+        "scope":SCOPE, "operation":"quarantined-erasure-replay-v1", "schema":SCHEMA,
+        "cluster":authority.cluster_id, "database":DATABASE, "database_oid":database_oid,
+        "subject":authority.subject_id, "account":authority.account_id,
+        "protected":authority.protected_account_id,
+    })).hexdigest()
+
+
+async def replay_with_fence(conn,journal_body,authority,*,database_oid,operation_id,receipt,custodian,
+                            _before_commit=None):
+    """Replay only with a durable exact target receipt verified by its custodian."""
+    expected = replay_binding(authority,database_oid)
+    require(type(custodian) is UnixReplayFenceClient and type(receipt) is Reservation,
+            "durable_fence_required")
+    require(uuid4(operation_id) and (receipt.token,receipt.head,receipt.binding)==(
+            operation_id,authority.head,expected),"fence_target_or_operation_mismatch")
+
+    async def verify():
+        try:
+            await asyncio.to_thread(custodian.require_held,receipt)
+        except (JournalError,OSError,ValueError):
+            raise ReplayBlocked("durable_fence_unconfirmed") from None
+
+    async def start_once():
+        try:
+            await asyncio.to_thread(custodian.start_once,receipt)
+        except (JournalError,OSError,ValueError):
+            raise ReplayBlocked("replay_start_unconfirmed_review_only") from None
+
+    return await _apply(conn,journal_body,authority,verify,database_oid=database_oid,
+                        start_once=start_once,before_commit=_before_commit)
+
+
+async def _apply(conn,journal_body,authority,verify,*,database_oid=None,start_once=None,before_commit=None):
+    await verify()
+    validate_history(journal_body, authority)
+    if start_once is not None:
+        await start_once()
+    account = authority.account_id
+    async with conn.transaction(isolation="serializable"):
+        await conn.execute("SET LOCAL search_path=pg_catalog,public,pg_temp")
+        require(await conn.fetchval(FENCE, DATABASE, authority.cluster_id), "offline_quarantine_required")
+        if database_oid is not None:
+            require(await conn.fetchval("SELECT oid::text FROM pg_database WHERE datname=current_database()")
+                    == database_oid, "database_oid_mismatch")
+        require(await conn.fetchval("SELECT version_num FROM public.alembic_version") == SCHEMA,
+                "unreviewed_schema")
+        tables = [row["tablename"] for row in await conn.fetch(TABLES)]
+        require(len(tables) <= 200 and set(OWNERS).issubset(tables)
+                and all(TABLE_NAMES.fullmatch(table) for table in tables), "unreviewed_table_catalogue")
+        require(not await conn.fetchval("""
+            SELECT EXISTS (SELECT FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+              WHERE n.nspname='public' AND (c.relkind IN ('f','p') OR c.relrowsecurity))
+            OR EXISTS (SELECT FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid
+              JOIN pg_namespace n ON n.oid=c.relnamespace
+              WHERE n.nspname='public' AND NOT t.tgisinternal AND t.tgenabled<>'D')
+            OR EXISTS (SELECT FROM pg_rewrite r JOIN pg_class c ON c.oid=r.ev_class
+              JOIN pg_namespace n ON n.oid=c.relnamespace
+              WHERE n.nspname='public' AND r.ev_type IN ('2','3','4') AND r.ev_enabled<>'D')
+        """), "unreviewed_database_behavior")
+        names = ",".join(f'public."{table}"' for table in tables)
+        await conn.execute(f"LOCK TABLE {names} IN SHARE ROW EXCLUSIVE MODE")
+        for table in tables:
+            size = await conn.fetchval(
+                f'SELECT count(*) FROM (SELECT 1 FROM public."{table}" LIMIT {MAX_FIXTURE_ROWS+1}) bounded')
+            require(size <= MAX_FIXTURE_ROWS, "fixture_too_large")
+            if table not in OWNERS and table != "alembic_version":
+                require(size == 0, "unmapped_data_present")
+        users = {r["id"] for r in await conn.fetch("SELECT id FROM public.users")}
+        require(users in ({authority.protected_account_id}, {account, authority.protected_account_id}),
+                "unexpected_fixture_accounts")
+        require(not await conn.fetchval(CONFLICT, account), "conflicting_owner_paths")
+        protected = await _digest_protected(conn, tables, account)
+        # Children before parents; all queries are fixed ownership predicates.
+        for table in ("imported_finance_rows", "decisions", "marketplace_stores",
+                      "marketplace_accounts", "workspaces", "users"):
+            await conn.execute(f'DELETE FROM public."{table}" WHERE {OWNERS[table]}', account)
+        for table, predicate in OWNERS.items():
+            require(not await conn.fetchval(f'SELECT EXISTS(SELECT 1 FROM public."{table}" WHERE {predicate})',
+                                            account), "fixture_replay_residue")
+        require(await _digest_protected(conn, tables, account) == protected, "protected_data_changed")
+        require(await conn.fetchval(FENCE, DATABASE, authority.cluster_id), "offline_quarantine_lost")
+        # A late observable head change aborts this transaction. This is not a lease
+        # across the PostgreSQL commit boundary and never authorizes DB release.
+        await verify()
+        if before_commit is not None:
+            await before_commit(conn)
+    return "REPLAYED_IN_QUARANTINE_NO_RELEASE"
