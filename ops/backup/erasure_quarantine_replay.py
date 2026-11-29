@@ -112,18 +112,20 @@ SELECT current_database()=$1 AND current_setting('listen_addresses')=''
 """
 TABLES = "SELECT tablename FROM pg_tables WHERE schemaname='public' ORDER BY tablename"
 CATALOGUE_LOCK = "LOCK TABLE pg_catalog.pg_database IN SHARE MODE NOWAIT"
+SYSTEM_SEARCH_PATH = "SET LOCAL search_path=pg_catalog,pg_temp"
+FIXTURE_SEARCH_PATH = "SET LOCAL search_path=pg_catalog,public,pg_temp"
 MAINTENANCE = """
-SELECT CASE WHEN current_database()='postgres' AND current_setting('listen_addresses')=''
- AND inet_server_addr() IS NULL AND NOT pg_is_in_recovery()
- AND (SELECT system_identifier::text FROM pg_control_system())=$1
- AND EXISTS (SELECT FROM pg_database WHERE datname=$2 AND oid::text=$3 AND NOT datallowconn)
- AND EXISTS (SELECT FROM pg_locks WHERE pid=pg_backend_pid() AND locktype='relation'
+SELECT CASE WHEN pg_catalog.current_database()='postgres' AND pg_catalog.current_setting('listen_addresses')=''
+ AND pg_catalog.inet_server_addr() IS NULL AND NOT pg_catalog.pg_is_in_recovery()
+ AND (SELECT system_identifier::text FROM pg_catalog.pg_control_system())=$1
+ AND EXISTS (SELECT FROM pg_catalog.pg_database WHERE datname=$2 AND oid::text=$3 AND NOT datallowconn)
+ AND EXISTS (SELECT FROM pg_catalog.pg_locks WHERE pid=pg_catalog.pg_backend_pid() AND locktype='relation'
   AND database=0 AND relation='pg_catalog.pg_database'::regclass AND granted AND mode='ShareLock')
- THEN pg_backend_pid() END
+ THEN pg_catalog.pg_backend_pid() END
 """
 MAINTENANCE_HELD = """
-SELECT EXISTS (SELECT FROM pg_locks l JOIN pg_stat_activity a USING(pid)
- WHERE l.pid=$1 AND l.pid<>pg_backend_pid() AND l.locktype='relation' AND l.database=0
+SELECT EXISTS (SELECT FROM pg_catalog.pg_locks l JOIN pg_catalog.pg_stat_activity a USING(pid)
+ WHERE l.pid=$1 AND l.pid<>pg_catalog.pg_backend_pid() AND l.locktype='relation' AND l.database=0
  AND l.relation='pg_catalog.pg_database'::regclass AND l.granted AND l.mode='ShareLock'
  AND a.datname='postgres')
 """
@@ -215,31 +217,39 @@ async def replay_with_fence(conn,journal_body,authority,*,database_oid,operation
     validate_history(journal_body,authority)
     require(not conn.is_in_transaction(),"operator_requires_top_level_transaction")
     require(maintenance is not conn and not maintenance.is_in_transaction(),"independent_maintenance_required")
-    async with maintenance.transaction(isolation="read_committed"):
-        # Verify the scope before locking the shared catalogue, then verify the
-        # closed target at READ COMMITTED after acquiring the actual lock.
-        require(await maintenance.fetchval("SELECT current_database()='postgres' AND "
-            "current_setting('listen_addresses')='' AND inet_server_addr() IS NULL AND NOT pg_is_in_recovery() "
-            "AND (SELECT system_identifier::text FROM pg_control_system())=$1",authority.cluster_id),
-            "independent_maintenance_required")
-        await maintenance.execute(CATALOGUE_LOCK)
-        guard_pid=await maintenance.fetchval(MAINTENANCE,authority.cluster_id,DATABASE,database_oid)
-        require(type(guard_pid) is int and guard_pid>0,"maintenance_quarantine_unconfirmed")
-        await start_once()
-        return await _apply(conn,authority,verify,database_oid=database_oid,guard_pid=guard_pid,
-                            before_commit=before_commit)
+    confirmed = None
+    try:
+        async with maintenance.transaction(isolation="read_committed"):
+            await maintenance.execute(SYSTEM_SEARCH_PATH)
+            # Check the cluster before touching its shared catalogue; verify the
+            # closed target at READ COMMITTED only after acquiring the lock.
+            require(await maintenance.fetchval("SELECT current_database()='postgres' AND "
+                "current_setting('listen_addresses')='' AND inet_server_addr() IS NULL AND NOT pg_is_in_recovery() "
+                "AND (SELECT system_identifier::text FROM pg_control_system())=$1",authority.cluster_id),
+                "independent_maintenance_required")
+            await maintenance.execute(CATALOGUE_LOCK)
+            guard_pid=await maintenance.fetchval(MAINTENANCE,authority.cluster_id,DATABASE,database_oid)
+            require(type(guard_pid) is int and guard_pid>0,"maintenance_quarantine_unconfirmed")
+            await start_once()
+            confirmed=await _apply(conn,authority,verify,database_oid=database_oid,guard_pid=guard_pid,
+                                   before_commit=before_commit)
+    except Exception:
+        if confirmed is None:
+            raise  # includes ambiguous replay COMMIT; the durable receipt is required
+        return "REPLAYED_IN_QUARANTINE_MAINTENANCE_LOST_NO_RELEASE"
+    return confirmed
 
 
 async def _apply(conn,authority,verify,*,database_oid,guard_pid,before_commit):
     require(not conn.is_in_transaction(),"operator_requires_top_level_transaction")
     account = authority.account_id
     async with conn.transaction(isolation="serializable"):
+        await conn.execute(FIXTURE_SEARCH_PATH)
         # The second lock survives connection loss of the maintenance session
         # or loss of the COMMIT acknowledgement. PostgreSQL releases it only
         # when this top-level transaction actually commits or rolls back.
         await conn.execute(CATALOGUE_LOCK)
         require(await conn.fetchval(MAINTENANCE_HELD,guard_pid),"maintenance_quarantine_unconfirmed")
-        await conn.execute("SET LOCAL search_path=pg_catalog,public,pg_temp")
         require(await conn.fetchval(FENCE, DATABASE, authority.cluster_id), "offline_quarantine_required")
         require(await conn.fetchval("SELECT oid::text FROM pg_database WHERE datname=current_database()")
                 == database_oid, "database_oid_mismatch")
@@ -255,11 +265,15 @@ async def _apply(conn,authority,verify,*,database_oid,guard_pid,before_commit):
                 hashlib.sha256(catalogue.encode()).hexdigest()==authority.catalogue_digest,
                 "unreviewed_fixture_catalogue")
         require(not await conn.fetchval("""
-            SELECT EXISTS (SELECT FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+            SELECT current_setting('session_replication_role')<>'origin'
+            OR EXISTS (SELECT FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
               WHERE n.nspname='public' AND (c.relkind IN ('f','p') OR c.relrowsecurity))
             OR EXISTS (SELECT FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid
               JOIN pg_namespace n ON n.oid=c.relnamespace
               WHERE n.nspname='public' AND NOT t.tgisinternal AND t.tgenabled<>'D')
+            OR EXISTS (SELECT FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid
+              JOIN pg_namespace n ON n.oid=c.relnamespace
+              WHERE n.nspname='public' AND t.tgisinternal AND t.tgenabled<>'O')
             OR EXISTS (SELECT FROM pg_rewrite r JOIN pg_class c ON c.oid=r.ev_class
               JOIN pg_namespace n ON n.oid=c.relnamespace
               WHERE n.nspname='public' AND r.ev_type IN ('2','3','4') AND r.ev_enabled<>'D')

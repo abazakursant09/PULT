@@ -96,7 +96,7 @@ class Maintenance:
         yield
 
     async def execute(self,stmt):
-        assert stmt==replay.CATALOGUE_LOCK
+        assert stmt in (replay.SYSTEM_SEARCH_PATH,replay.CATALOGUE_LOCK)
 
     async def fetchval(self,stmt,*args):
         if stmt==replay.MAINTENANCE:
@@ -135,7 +135,7 @@ def test_missing_quarantine_never_attempts_a_delete(fixture_history, monkeypatch
             return False
 
         async def execute(self, stmt):
-            assert stmt in (replay.CATALOGUE_LOCK,"SET LOCAL search_path=pg_catalog,public,pg_temp")
+            assert stmt in (replay.CATALOGUE_LOCK,replay.FIXTURE_SEARCH_PATH)
 
     with pytest.raises(replay.ReplayBlocked, match="offline_quarantine_required"):
         asyncio.run(replay.replay_with_fence(Connection(),complete.encode(),pin,

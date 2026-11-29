@@ -161,6 +161,9 @@ jobs:
         working-directory: backend
         run: python -m pytest tests/test_erasure_quarantine_replay.py tests/test_erasure_replay_fence.py tests/test_erasure_replay_reconciliation.py -q
 
+      - name: Native PostgreSQL quarantine catalogue and COMMIT guard
+        run: python -B ops/backup/tests/quarantine_catalogue_pg_proof.py
+
       - name: Working v2 namespace contract (socket-free, no admission)
         run: python -B -m pytest backend/tests/test_working_journal_v2.py backend/tests/test_working_journal_v2_ci.py -q
 
