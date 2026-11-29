@@ -7,8 +7,9 @@ Pinning ``tag@sha256:<digest>`` keeps the tag for humans but freezes the exact b
 This guard is OFFLINE and analyses ONLY tracked Git files (``git ls-files``) — never a
 recursive walk of the physical worktree, so untracked/user files cannot influence it.
 It asserts that the set of tracked Dockerfiles equals a reviewed allowlist and that every
-``FROM`` in each (all stages, not just the first) carries a readable tag AND a full
-``@sha256:`` digest. Registry ownership of a digest is proven separately by the CI Docker
+external ``FROM`` in each carries a readable tag AND a full ``@sha256:`` digest.
+The backup runner's local stages may only inherit its exact verified base stage.
+Registry ownership of a digest is proven separately by the CI Docker
 Build actually building on the pinned digest — not here.
 """
 
@@ -18,6 +19,8 @@ import re
 import subprocess
 from pathlib import Path
 
+import pytest
+
 BACKEND = Path(__file__).resolve().parents[1]
 REPO = BACKEND.parent
 
@@ -26,9 +29,10 @@ REPO = BACKEND.parent
 ALLOWLISTED_DOCKERFILES = ("backend/Dockerfile", "frontend/Dockerfile", "ops/backup/Dockerfile",
                            "ops/pitr/Dockerfile", "ops/pitr/minio-test/Dockerfile")
 
-# Stage counts: single-stage app/backup images; the PITR runner is a 2-stage source build
+# Stage counts: single-stage app images; backup has a pinned base and two local
+# children. The PITR runner is a 2-stage source build
 # (builder + final), both FROM the same pinned PostgreSQL base.
-EXPECTED_STAGE_COUNT = {"backend/Dockerfile": 1, "frontend/Dockerfile": 1, "ops/backup/Dockerfile": 1,
+EXPECTED_STAGE_COUNT = {"backend/Dockerfile": 1, "frontend/Dockerfile": 1, "ops/backup/Dockerfile": 3,
                         "ops/pitr/Dockerfile": 2, "ops/pitr/minio-test/Dockerfile": 1}
 
 # Known-good pinned references (image:tag@sha256:digest), verified against the Docker
@@ -123,6 +127,20 @@ def _assert_pinned(ref: str, where: str) -> None:
     )
 
 
+def _effective_refs(rel: str, froms: list[str]) -> list[str]:
+    """Resolve only the complete reviewed backup topology; no general alias exceptions."""
+    if rel != "ops/backup/Dockerfile":
+        return [_image_ref(line) for line in froms]
+    pinned = EXPECTED_REFS[rel]
+    expected = [
+        f"FROM {pinned} AS runner-base",
+        "FROM runner-base AS synthetic-restore-ci",
+        "FROM runner-base AS runner",
+    ]
+    assert froms == expected, "backup stage topology or pinned base changed"
+    return [pinned] * len(froms)
+
+
 def test_only_allowlisted_dockerfiles_are_tracked():
     tracked = _tracked_dockerfiles()
     unexpected = [p for p in tracked if p not in ALLOWLISTED_DOCKERFILES]
@@ -134,12 +152,25 @@ def test_only_allowlisted_dockerfiles_are_tracked():
         assert expected in tracked, f"expected production Dockerfile missing: {expected}"
 
 
+@pytest.mark.parametrize(("index", "replacement"), [
+    (0, "FROM postgres:16-alpine AS runner-base"),
+    (1, "FROM arbitrary:mutable AS synthetic-restore-ci"),
+    (2, "FROM synthetic-restore-ci AS runner"),
+])
+def test_backup_local_stages_reject_unreviewed_inheritance(index, replacement):
+    rel = "ops/backup/Dockerfile"
+    froms = _from_directives(rel)
+    froms[index] = replacement
+    with pytest.raises(AssertionError, match="backup stage topology or pinned base changed"):
+        _effective_refs(rel, froms)
+
+
 def test_every_from_in_every_stage_is_tag_plus_full_digest():
     for rel in ALLOWLISTED_DOCKERFILES:
         froms = _from_directives(rel)
         assert froms, f"{rel}: no FROM directive found"
-        for line in froms:
-            _assert_pinned(_image_ref(line), f"{rel} FROM {line!r}")
+        for line, ref in zip(froms, _effective_refs(rel, froms), strict=True):
+            _assert_pinned(ref, f"{rel} FROM {line!r}")
 
 
 def test_stage_counts_match_expected():
@@ -157,8 +188,7 @@ def test_known_good_references_match():
         assert froms, f"{rel}: no FROM directive found"
         # Every stage's base (1 for single-stage, N for multi-stage builds) must be exactly the
         # reviewed known-good reference.
-        for line in froms:
-            ref = _image_ref(line)
+        for ref in _effective_refs(rel, froms):
             assert ref == expected, (
                 f"{rel}: pinned reference drifted from the reviewed known-good value.\n"
                 f"  expected: {expected}\n  found:    {ref}\n"
