@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - .github/workflows/quarantine_custody_spent_synthetic.yml
+      - backend/requirements-ci.lock
       - ops/backup/tests/quarantine_review_spent/**
   workflow_dispatch:
 

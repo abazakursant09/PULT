@@ -21,7 +21,7 @@ def store_pin(path):
     return StorePin(info.st_dev,info.st_ino,info.st_uid)
 
 
-def consume_once(path, pin, operation):
+def consume_once(path, pin, operation, *, after_create=None):
     """Exclusive create, durable before acknowledgement. Missing state is never initialized."""
     if type(pin) is not StorePin or not valid_nonce(operation) or not hasattr(os,"O_NOFOLLOW"):
         return False
@@ -36,6 +36,8 @@ def consume_once(path, pin, operation):
         # Name derives from the immutable operation, not from a challenge or local receipt.
         fd=os.open(operation+".spent",os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600,dir_fd=directory)
         with os.fdopen(fd,"wb") as output:
+            if after_create is not None:
+                after_create()  # Synthetic fault injection, before any acknowledgement.
             output.write(b"SYNTHETIC_SHADOW_SPENT\n")
             output.flush()
             os.fsync(output.fileno())
