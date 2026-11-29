@@ -25,7 +25,7 @@ OP="44444444-4444-4444-8444-444444444444"
 
 @pytest.fixture
 def setup(tmp_path,monkeypatch):
-    pin=Authority(Head(2,"a"*64),SUBJECT,A,B,"123")
+    pin=Authority(Head(2,"a"*64),SUBJECT,A,B,"123","b"*64)
     receipt=Reservation(OP,pin.head,7,replay_binding(pin,"42"))
     record=rec._attempt(pin,"42",OP,receipt,"555")
     log=rec.AttemptLog(tmp_path)
@@ -34,6 +34,7 @@ def setup(tmp_path,monkeypatch):
         def require_held(self,value): assert value==receipt
     monkeypatch.setattr(rec,"UnixReplayFenceClient",Witness)
     monkeypatch.setattr(replay,"UnixReplayFenceClient",Witness)
+    monkeypatch.setattr(replay,"FIXTURE_CATALOGUE_SHA256",pin.catalogue_digest)
     return pin, {"database_oid":"42","operation_id":OP,"receipt":receipt,
                  "custodian":Witness(),"attempts":log}, record
 
@@ -75,4 +76,4 @@ def test_existing_operation_never_enters_replay(setup,monkeypatch):
         raise ReplayBlocked("attempt_exists_reconcile_only")
     monkeypatch.setattr(rec.AttemptLog,"ensure_unused",refused)
     with pytest.raises(ReplayBlocked,match="attempt_exists_reconcile_only"):
-        asyncio.run(rec.replay_once(None,b"",pin,**args))
+        asyncio.run(rec.replay_once(None,b"",pin,maintenance=None,**args))

@@ -12,6 +12,7 @@ from uuid import UUID
 
 from ops.backup.erasure_custodian import UnixAnchoredJournal
 from ops.backup.erasure_journal import Head, JournalError, canonical, decode
+from ops.backup.erasure_quarantine_catalogue import CATALOGUE, FIXTURE_CATALOGUE_SHA256
 from ops.backup.erasure_replay_fence import Reservation
 from ops.backup.erasure_replay_fence_ipc import UnixReplayFenceClient
 
@@ -78,12 +79,14 @@ class Authority:
     account_id: str
     protected_account_id: str
     cluster_id: str
+    catalogue_digest: str
 
     def __post_init__(self):
         require(type(self.head) is Head and
                 all(uuid4(x) for x in (self.subject_id, self.account_id, self.protected_account_id)) and
                 len({self.subject_id, self.account_id, self.protected_account_id}) == 3 and
-                type(self.cluster_id) is str and bool(re.fullmatch(r"[1-9][0-9]{0,19}", self.cluster_id)),
+                type(self.cluster_id) is str and bool(re.fullmatch(r"[1-9][0-9]{0,19}", self.cluster_id)) and
+                type(self.catalogue_digest) is str and re.fullmatch(r"[a-f0-9]{64}",self.catalogue_digest),
                 "invalid_fixture_authority")
 
 
@@ -108,6 +111,22 @@ SELECT current_database()=$1 AND current_setting('listen_addresses')=''
     WHERE datname=current_database() AND pid<>pg_backend_pid())
 """
 TABLES = "SELECT tablename FROM pg_tables WHERE schemaname='public' ORDER BY tablename"
+CATALOGUE_LOCK = "LOCK TABLE pg_catalog.pg_database IN SHARE MODE NOWAIT"
+MAINTENANCE = """
+SELECT CASE WHEN current_database()='postgres' AND current_setting('listen_addresses')=''
+ AND inet_server_addr() IS NULL AND NOT pg_is_in_recovery()
+ AND (SELECT system_identifier::text FROM pg_control_system())=$1
+ AND EXISTS (SELECT FROM pg_database WHERE datname=$2 AND oid::text=$3 AND NOT datallowconn)
+ AND EXISTS (SELECT FROM pg_locks WHERE pid=pg_backend_pid() AND locktype='relation'
+  AND database=0 AND relation='pg_catalog.pg_database'::regclass AND granted AND mode='ShareLock')
+ THEN pg_backend_pid() END
+"""
+MAINTENANCE_HELD = """
+SELECT EXISTS (SELECT FROM pg_locks l JOIN pg_stat_activity a USING(pid)
+ WHERE l.pid=$1 AND l.pid<>pg_backend_pid() AND l.locktype='relation' AND l.database=0
+ AND l.relation='pg_catalog.pg_database'::regclass AND l.granted AND l.mode='ShareLock'
+ AND a.datname='postgres')
+"""
 CONFLICT = """
 SELECT EXISTS(
  SELECT 1 FROM imported_finance_rows f
@@ -157,11 +176,12 @@ def replay_binding(authority, database_oid):
         "cluster":authority.cluster_id, "database":DATABASE, "database_oid":database_oid,
         "subject":authority.subject_id, "account":authority.account_id,
         "protected":authority.protected_account_id,
+        "catalogue":authority.catalogue_digest,
     })).hexdigest()
 
 
 async def replay_with_fence(conn,journal_body,authority,*,database_oid,operation_id,receipt,custodian,
-                            attempts):
+                            attempts,maintenance):
     """Replay on a dedicated connection with a mandatory durable XID receipt."""
     from ops.backup.erasure_replay_reconciliation import AttemptLog, XID, _attempt
 
@@ -170,6 +190,7 @@ async def replay_with_fence(conn,journal_body,authority,*,database_oid,operation
             "durable_fence_required")
     require(uuid4(operation_id) and (receipt.token,receipt.head,receipt.binding)==(
             operation_id,authority.head,expected),"fence_target_or_operation_mismatch")
+    require(authority.catalogue_digest==FIXTURE_CATALOGUE_SHA256,"unreviewed_fixture_catalogue_pin")
     require(type(attempts) is AttemptLog,"private_attempt_log_required")
     await asyncio.to_thread(attempts.ensure_unused,operation_id)
 
@@ -190,18 +211,34 @@ async def replay_with_fence(conn,journal_body,authority,*,database_oid,operation
         require(type(xid) is str and XID.fullmatch(xid),"transaction_identity_unavailable")
         await asyncio.to_thread(attempts.record,_attempt(authority,database_oid,operation_id,receipt,xid))
 
-    return await _apply(conn,journal_body,authority,verify,database_oid=database_oid,
-                        start_once=start_once,before_commit=before_commit)
-
-
-async def _apply(conn,journal_body,authority,verify,*,database_oid,start_once,before_commit):
     await verify()
-    validate_history(journal_body, authority)
+    validate_history(journal_body,authority)
     require(not conn.is_in_transaction(),"operator_requires_top_level_transaction")
-    await start_once()
+    require(maintenance is not conn and not maintenance.is_in_transaction(),"independent_maintenance_required")
+    async with maintenance.transaction(isolation="read_committed"):
+        # Verify the scope before locking the shared catalogue, then verify the
+        # closed target at READ COMMITTED after acquiring the actual lock.
+        require(await maintenance.fetchval("SELECT current_database()='postgres' AND "
+            "current_setting('listen_addresses')='' AND inet_server_addr() IS NULL AND NOT pg_is_in_recovery() "
+            "AND (SELECT system_identifier::text FROM pg_control_system())=$1",authority.cluster_id),
+            "independent_maintenance_required")
+        await maintenance.execute(CATALOGUE_LOCK)
+        guard_pid=await maintenance.fetchval(MAINTENANCE,authority.cluster_id,DATABASE,database_oid)
+        require(type(guard_pid) is int and guard_pid>0,"maintenance_quarantine_unconfirmed")
+        await start_once()
+        return await _apply(conn,authority,verify,database_oid=database_oid,guard_pid=guard_pid,
+                            before_commit=before_commit)
+
+
+async def _apply(conn,authority,verify,*,database_oid,guard_pid,before_commit):
     require(not conn.is_in_transaction(),"operator_requires_top_level_transaction")
     account = authority.account_id
     async with conn.transaction(isolation="serializable"):
+        # The second lock survives connection loss of the maintenance session
+        # or loss of the COMMIT acknowledgement. PostgreSQL releases it only
+        # when this top-level transaction actually commits or rolls back.
+        await conn.execute(CATALOGUE_LOCK)
+        require(await conn.fetchval(MAINTENANCE_HELD,guard_pid),"maintenance_quarantine_unconfirmed")
         await conn.execute("SET LOCAL search_path=pg_catalog,public,pg_temp")
         require(await conn.fetchval(FENCE, DATABASE, authority.cluster_id), "offline_quarantine_required")
         require(await conn.fetchval("SELECT oid::text FROM pg_database WHERE datname=current_database()")
@@ -213,6 +250,10 @@ async def _apply(conn,journal_body,authority,verify,*,database_oid,start_once,be
                 and all(TABLE_NAMES.fullmatch(table) for table in tables), "unreviewed_table_catalogue")
         names = ",".join(f'ONLY public."{table}"' for table in tables)
         await conn.execute(f"LOCK TABLE {names} IN SHARE ROW EXCLUSIVE MODE")
+        catalogue=await conn.fetchval(CATALOGUE)
+        require(type(catalogue) is str and len(catalogue)<=2**20 and
+                hashlib.sha256(catalogue.encode()).hexdigest()==authority.catalogue_digest,
+                "unreviewed_fixture_catalogue")
         require(not await conn.fetchval("""
             SELECT EXISTS (SELECT FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
               WHERE n.nspname='public' AND (c.relkind IN ('f','p') OR c.relrowsecurity))

@@ -122,9 +122,9 @@ def _attempt(authority,oid,operation,receipt,xid):
     return Attempt(operation,binding,receipt.head.sequence,receipt.head.digest,receipt.revision,xid)
 
 
-async def replay_once(conn,body,authority,*,database_oid,operation_id,receipt,custodian,attempts):
+async def replay_once(conn,body,authority,*,database_oid,operation_id,receipt,custodian,attempts,maintenance):
     return await replay_with_fence(conn,body,authority,database_oid=database_oid,
-        operation_id=operation_id,receipt=receipt,custodian=custodian,attempts=attempts)
+        operation_id=operation_id,receipt=receipt,custodian=custodian,attempts=attempts,maintenance=maintenance)
 
 
 async def reconcile_commit(admin,authority,*,database_oid,operation_id,receipt,custodian,attempts):
