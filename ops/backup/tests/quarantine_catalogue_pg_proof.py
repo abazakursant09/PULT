@@ -87,6 +87,12 @@ async def prove(container, socket, work):
         env = os.environ | {"ALEMBIC_DATABASE_URL":
             "postgresql+asyncpg://postgres@/pult_trusted_source?host="+quote(str(socket),safe="")}
         run(sys.executable, "-m", "alembic", "upgrade", replay.SCHEMA, limit=130, cwd=ROOT/"backend", env=env)
+        source=await connect("pult_trusted_source")
+        try:
+            revisions=await source.fetch("SELECT version_num FROM public.alembic_version")
+            assert [row[0] for row in revisions]==[replay.SCHEMA]
+        finally:
+            await source.close()
         archive = run("docker","exec",container,"pg_dump","-U","postgres","--schema-only","-Fc","pult_trusted_source")
 
         async def prepare(name):
@@ -114,6 +120,7 @@ async def prove(container, socket, work):
             target = await prepare(replay.DATABASE)
             maint = await connect()
             try:
+                await target.execute("INSERT INTO public.alembic_version(version_num) VALUES($1)",revisions[0][0])
                 await target.executemany("INSERT INTO public.users(id,email,name,hashed_password) VALUES($1,$2,'Synthetic','dummy')",
                                          [(A,"a@example.invalid"),(B,"b@example.invalid")])
                 if fault == "extra_object":
@@ -166,8 +173,9 @@ def main():
         sock.chmod(0o777)
         container = run("docker","run","--rm","-d","--network","none","--name",name,
                         "-e","POSTGRES_HOST_AUTH_METHOD=trust","--mount",
-                        f"type=bind,src={sock},dst=/var/run/postgresql",PG,
-                        "postgres","-c","listen_addresses=").strip().decode()
+                        f"type=bind,src={sock},dst=/pult-proof-socket",PG,
+                        "postgres","-c","listen_addresses=","-c",
+                        "unix_socket_directories=/var/run/postgresql,/pult-proof-socket").strip().decode()
         assert len(container)==64 and all(ch in "0123456789abcdef" for ch in container)
         try:
             for _ in range(50):
@@ -178,7 +186,10 @@ def main():
                 raise AssertionError("final synthetic postmaster did not start")
             asyncio.run(prove(container,sock,work))
         finally:
-            run("docker","rm","-fv",container,limit=30)
+            try:
+                run("docker","stop","--time","5",container,limit=30)
+            except subprocess.CalledProcessError:
+                run("docker","rm","-fv",container,limit=30)
     print("PASS_PINNED_CATALOGUE_AND_NATIVE_POSTGRES_COMMIT_GUARD")
 
 
