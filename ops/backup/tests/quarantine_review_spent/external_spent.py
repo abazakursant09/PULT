@@ -6,7 +6,7 @@ from independent_spent import exercise, _payload, _read_exact
 from spent_marker import StorePin
 
 
-def inspect_external(path,pin,operation,binding,*,write=False):
+def inspect_external(path,pin,operation,binding,*,write=False,at_stage=None):
     """Pin the synthetic authority directory; only an exact enrolled record is admissible."""
     if type(pin) is not StorePin or type(write) is not bool or not hasattr(os,"O_NOFOLLOW"):
         return "UNKNOWN"
@@ -36,13 +36,17 @@ def inspect_external(path,pin,operation,binding,*,write=False):
             return "READY"
         fd=os.open(pending,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600,dir_fd=directory)
         with os.fdopen(fd,"wb") as target:
+            if at_stage is not None: at_stage("after_create")
             os.fchmod(target.fileno(),0o600)
             target.write(b"SPENT "+expected)
             target.flush()
             os.fsync(target.fileno())
         os.fsync(directory)
+        if at_stage is not None: at_stage("after_pending_sync")
         os.replace(pending,state,src_dir_fd=directory,dst_dir_fd=directory)
+        if at_stage is not None: at_stage("after_replace")
         os.fsync(directory)
+        if at_stage is not None: at_stage("after_commit_sync")
         return "RECORDED" if _read_exact(directory,state,b"SPENT "+expected,pin.uid) else "UNKNOWN"
     except (OSError,ValueError):
         return "UNKNOWN"

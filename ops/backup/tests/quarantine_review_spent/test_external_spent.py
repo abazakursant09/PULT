@@ -1,7 +1,10 @@
 import pytest
+import subprocess
 
 from external_spent import exercise_with_external
 from test_independent_spent import OP, BINDING, Store
+from external_spent_native_proof import AUTHORITY, external_actor
+from spent_marker import StorePin
 
 
 def check(result, expected):
@@ -61,3 +64,16 @@ def test_unknown_external_transport_denies_before_journals():
     def disconnected(*_): raise OSError("synthetic transport lost")
     check(exercise_with_external(OP,BINDING,p,w,disconnected),"HOLD_STATE_UNAVAILABLE")
     assert not trace
+
+
+@pytest.mark.parametrize("stage,expected",[(False,"HOLD_STATE_UNAVAILABLE"),(True,"HOLD_EXTERNAL_WRITE_UNCONFIRMED")])
+def test_actor_timeout_maps_to_hold_without_journal_writes(monkeypatch, tmp_path, stage, expected):
+    trace=[]
+    p,w=(Store(name,"READY",trace) for name in ("p","w"))
+    def timeout(*args,**kwargs): raise subprocess.TimeoutExpired("synthetic actor",12)
+    monkeypatch.setattr(subprocess,"run",timeout)
+    def external(op,binding,write):
+        return (external_actor(AUTHORITY,tmp_path,StorePin(1,2,AUTHORITY),op,binding,write)
+                if write is stage else "READY")
+    check(exercise_with_external(OP,BINDING,p,w,external),expected)
+    assert all(not write for _,write in trace) and p.state==w.state=="READY"

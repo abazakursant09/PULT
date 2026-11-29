@@ -16,16 +16,27 @@ from spent_marker import store_pin
 
 AUTHORITY=62535
 HERE=Path(__file__).resolve().parent
+CRASH_STAGES=("after_create","after_pending_sync","after_replace","after_commit_sync")
 
 
-def external_actor(uid,path,pin,operation,binding,write):
-    source=("import json,sys;sys.path.insert(0,sys.argv[1]);from external_spent import inspect_external;"
+def external_actor(uid,path,pin,operation,binding,write,*,crash_at=None):
+    source=("import json,os,sys;sys.path.insert(0,sys.argv[1]);from external_spent import inspect_external;"
             "from spent_marker import StorePin;a=json.loads(sys.stdin.buffer.read(4096));"
-            "print(inspect_external(a['path'],StorePin(**a['pin']),a['op'],a['binding'],write=a['write']))")
-    body={"path":str(path),"pin":asdict(pin),"op":operation,"binding":binding,"write":write}
-    proc=subprocess.run([sys.executable,"-I","-S","-B","-c",source,str(HERE)],input=json.dumps(body),
-        cwd=HERE,user=uid,group=uid,extra_groups=[],capture_output=True,text=True,timeout=12,
-        env={"PATH":"/usr/bin:/bin","LANG":"C"})
+            "hook=lambda stage:os._exit(96) if stage==a['crash_at'] else None;"
+            "print(inspect_external(a['path'],StorePin(**a['pin']),a['op'],a['binding'],write=a['write'],at_stage=hook))")
+    if crash_at is not None and (write is not True or crash_at not in CRASH_STAGES):
+        raise ValueError("invalid synthetic crash control")
+    body={"path":str(path),"pin":asdict(pin),"op":operation,"binding":binding,"write":write,"crash_at":crash_at}
+    try:
+        proc=subprocess.run([sys.executable,"-I","-S","-B","-c",source,str(HERE)],input=json.dumps(body),
+            cwd=HERE,user=uid,group=uid,extra_groups=[],capture_output=True,text=True,timeout=12,
+            env={"PATH":"/usr/bin:/bin","LANG":"C"})
+    except subprocess.TimeoutExpired as err:
+        raise OSError("external synthetic actor timed out") from err
+    if crash_at is not None:
+        if proc.returncode!=96 or proc.stdout:
+            raise AssertionError("synthetic write did not exit at selected stage")
+        return "UNKNOWN"
     answer=proc.stdout.strip()
     if proc.returncode or answer not in ("READY","SPENT","UNKNOWN","RECORDED"):
         raise RuntimeError("external_synthetic_actor_unproven")
@@ -41,7 +52,7 @@ def prove():
         pair,authority=Path(pair_dir),Path(external_dir)
         for root in (pair,authority): root.chmod(0o755)
         for case in ("joint_rollback","lost_after_rollback","lost_before_first","different_binding",
-                     "incomplete_transition","lost_write_answer","race"):
+                     "incomplete_transition","lost_write_answer","race",*CRASH_STAGES):
             op=str(uuid.uuid4())
             digest=hashlib.sha256(("synthetic-external:"+case).encode()).hexdigest()
             wire=(op+":"+digest+"\n").encode()
@@ -107,6 +118,20 @@ def prove():
                 assert attempt()=="HOLD_EXTERNAL_SPENT"
                 controls[case]="HOLD_AFTER_DURABLE_EXTERNAL_SPEND_WITHOUT_ACK"
                 continue
+            if case in CRASH_STAGES:
+                def interrupt(operation,binding,write):
+                    return (external_actor(AUTHORITY,paths[AUTHORITY],pins[AUTHORITY],operation,binding,True,crash_at=case)
+                            if write else external(operation,binding,False))
+                assert attempt(interrupt)=="HOLD_EXTERNAL_WRITE_UNCONFIRMED"
+                next_outcome="HOLD_EXTERNAL_UNAVAILABLE" if case in CRASH_STAGES[:2] else "HOLD_EXTERNAL_SPENT"
+                assert attempt()==next_outcome and all(contents(role)==old[role] for role in (PRIMARY,WITNESS))
+                pending=paths[AUTHORITY]/(op+".transition")
+                if case in CRASH_STAGES[:2]:
+                    assert pending.is_file() and shadow.read_bytes()==b"READY "+wire
+                else:
+                    assert not pending.exists() and shadow.read_bytes()==b"SPENT "+wire
+                controls[case]=next_outcome
+                continue
             if case=="race":
                 with ThreadPoolExecutor(2) as pool:
                     results=list(pool.map(lambda _:attempt(),range(2)))
@@ -145,5 +170,28 @@ def prove():
             "temporary_fixtures_removed":not pair.exists() and not authority.exists()}
 
 
+def ci_main():
+    if not sys.platform.startswith("linux") or os.geteuid()!=0 or not __debug__:
+        raise RuntimeError("synthetic_linux_root_without_optimization_required")
+    # GitHub workspace ancestors may not be traversable by the synthetic UIDs.
+    with tempfile.TemporaryDirectory(prefix="pult-ci-external-sources-") as where:
+        source=Path(where)
+        source.chmod(0o755)
+        for name in ("external_spent_native_proof.py","external_spent.py","independent_spent_native_proof.py",
+                     "independent_spent.py","quarantine_exit_dry_run.py","spent_marker.py"):
+            target=source/name
+            target.write_bytes((HERE/name).read_bytes())
+            target.chmod(0o444)
+        source.chmod(0o555)
+        command=("import json,sys;sys.path.insert(0,sys.argv[1]);"
+                 "from external_spent_native_proof import prove;print(json.dumps(prove()))")
+        result=subprocess.run([sys.executable,"-I","-S","-B","-c",command,str(source)],cwd=source,
+                              capture_output=True,text=True,timeout=90,check=True)
+        verdict=json.loads(result.stdout)
+        if verdict["result"]!="PASS_SYNTHETIC_EXTERNAL_SPENT_SURVIVES_JOINT_ROLLBACK":
+            raise RuntimeError("synthetic_external_proof_missing")
+        print(json.dumps(verdict))
+
+
 if __name__=="__main__":
-    print(json.dumps(prove()))
+    ci_main()
