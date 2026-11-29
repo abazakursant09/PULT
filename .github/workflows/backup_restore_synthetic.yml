@@ -155,7 +155,7 @@ jobs:
         working-directory: backend
         run: |
           pip install --require-hashes -r requirements-ci.lock
-          python -m pytest tests/test_backup_restore_contract_guard.py tests/test_backup_verifier.py tests/test_restore_erasure_checkpoint.py tests/test_erasure_journal.py tests/test_erasure_journal_s3.py tests/test_erasure_anchor.py tests/test_erasure_anchor_process.py tests/test_erasure_custodian.py tests/test_erasure_custodian_host.py -q
+          python -m pytest tests/test_backup_restore_contract_guard.py tests/test_backup_private_work.py tests/test_backup_verifier.py tests/test_restore_erasure_checkpoint.py tests/test_erasure_journal.py tests/test_erasure_journal_s3.py tests/test_erasure_anchor.py tests/test_erasure_anchor_process.py tests/test_erasure_custodian.py tests/test_erasure_custodian_host.py -q
 
       - name: Verify synthetic quarantine replay admission
         working-directory: backend
@@ -277,8 +277,11 @@ jobs:
         run: |
           set -euo pipefail
           docker buildx build --load -t pult-backup:default-ci ops/backup
-          ISOLATED="$(docker run --rm --network none --read-only pult-backup:default-ci restore.sh 2>&1)" && exit 1
-          test "$?" = 75
+          if ISOLATED="$(docker run --rm --network none --read-only pult-backup:default-ci restore.sh 2>&1)"; then
+            echo 'default runner unexpectedly continued without live reconciliation'; exit 1
+          else
+            test "$?" = 75
+          fi
           test "$ISOLATED" = 'restore: HOLD: fresh independent reconciliation required'
           docker buildx build --load --target synthetic-restore-ci -t pult-backup:ci ops/backup
 

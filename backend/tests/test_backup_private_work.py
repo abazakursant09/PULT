@@ -33,7 +33,10 @@ def test_restrictive_tmpfs_owned_by_nonroot_runner(target, size):
 
 
 def _script(name):
-    return (OPS / name).read_text(encoding="utf8")
+    # The default restore entry never allocates. Test the unchanged allocation
+    # contract on the implementation that is executable only in the CI target.
+    path = "tests/restore-quarantine-fixture.sh" if name == "restore.sh" else name
+    return (OPS / path).read_text(encoding="utf8")
 
 
 @pytest.mark.parametrize("name", ["backup.sh", "restore.sh"])
