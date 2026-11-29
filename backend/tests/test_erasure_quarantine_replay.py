@@ -73,10 +73,33 @@ def test_no_database_access_on_bad_history(fixture_history, monkeypatch):
                     custodian=reader(monkeypatch, journal.Outcome("OBSERVED_ONLY", pin.head))))
 
 
-def test_missing_quarantine_never_attempts_a_delete(fixture_history, monkeypatch):
+def fenced_call(pin,monkeypatch,tmp_path,client):
+    from ops.backup.erasure_replay_reconciliation import AttemptLog
+    token="55555555-5555-4555-8555-555555555555"
+    monkeypatch.setattr(replay,"UnixReplayFenceClient",type(client))
+    monkeypatch.setattr(AttemptLog,"ensure_unused",lambda *_: None)
+    return dict(database_oid="42",operation_id=token,
+                receipt=replay.Reservation(token,pin.head,0,replay.replay_binding(pin,"42")),
+                custodian=client,attempts=AttemptLog(tmp_path))
+
+
+class Witness:
+    def require_held(self,supplied): pass
+    def start_once(self,supplied): pass
+
+
+def test_observe_validates_without_database(fixture_history,monkeypatch):
+    _,complete,pin=fixture_history
+    assert asyncio.run(replay.replay_quarantined(None,complete.encode(),pin,
+        custodian=reader(monkeypatch,journal.Outcome("OBSERVED_ONLY",pin.head))))=="VALIDATED_CURRENT_JOURNAL_ONLY"
+
+
+def test_missing_quarantine_never_attempts_a_delete(fixture_history, monkeypatch, tmp_path):
     _, complete, pin = fixture_history
 
     class Connection:
+        def is_in_transaction(self): return False
+
         @asynccontextmanager
         async def transaction(self, *, isolation):
             assert isolation == "serializable"
@@ -90,8 +113,19 @@ def test_missing_quarantine_never_attempts_a_delete(fixture_history, monkeypatch
             assert stmt == "SET LOCAL search_path=pg_catalog,public,pg_temp"
 
     with pytest.raises(replay.ReplayBlocked, match="offline_quarantine_required"):
-        asyncio.run(replay.replay_quarantined(Connection(), complete.encode(), pin,
-                    custodian=reader(monkeypatch, journal.Outcome("OBSERVED_ONLY", pin.head))))
+        asyncio.run(replay.replay_with_fence(Connection(),complete.encode(),pin,
+                    **fenced_call(pin,monkeypatch,tmp_path,Witness())))
+
+
+def test_nested_transaction_is_rejected_before_start(fixture_history,monkeypatch,tmp_path):
+    _,complete,pin=fixture_history
+    class Nested:
+        def is_in_transaction(self): return True
+    class NeverStart(Witness):
+        def start_once(self,supplied): raise AssertionError("nested transaction consumed start")
+    with pytest.raises(replay.ReplayBlocked,match="operator_requires_top_level_transaction"):
+        asyncio.run(replay.replay_with_fence(Nested(),complete.encode(),pin,
+                    **fenced_call(pin,monkeypatch,tmp_path,NeverStart())))
 
 
 @pytest.mark.parametrize("mode,reason", [
@@ -111,11 +145,14 @@ def test_custodian_must_prove_exact_current_before_opening_transaction(fixture_h
                     custodian=reader(monkeypatch, observations[mode])))
 
 
-def test_late_head_advance_leaves_transaction_uncommitted(fixture_history, monkeypatch):
+@pytest.mark.parametrize("fault", ["fence", "catalogue", "receipt"])
+def test_uncertainty_leaves_transaction_uncommitted(fixture_history, monkeypatch, tmp_path, fault):
     _, complete, pin = fixture_history
     effects = []
 
     class Connection:
+        def is_in_transaction(self): return False
+
         @asynccontextmanager
         async def transaction(self, *, isolation):
             try:
@@ -136,6 +173,13 @@ def test_late_head_advance_leaves_transaction_uncommitted(fixture_history, monke
                 return True
             if statement == "SELECT version_num FROM public.alembic_version":
                 return replay.SCHEMA
+            if statement.startswith("SELECT oid::text"):
+                return "42"
+            if "pg_inherits" in statement:
+                assert "pg_constraint" in statement
+                return fault=="catalogue"
+            if "pg_current_xact_id" in statement:
+                return "123"
             if "count(*)" in statement:
                 return 1
             return False
@@ -148,14 +192,20 @@ def test_late_head_advance_leaves_transaction_uncommitted(fixture_history, monke
         return b"same"
 
     monkeypatch.setattr(replay, "_digest_protected", same_digest)
-    witness = reader(monkeypatch, journal.Outcome("OBSERVED_ONLY", pin.head),
-                     journal.Outcome("OBSERVED_ONLY", journal.Head(3, "a"*64)))
-    with pytest.raises(replay.ReplayBlocked, match="custodian_current_head_mismatch"):
-        asyncio.run(replay.replay_quarantined(Connection(), complete.encode(), pin, custodian=witness))
-    assert effects == ["delete"] * 6 + ["rollback"]
+    class FailingWitness(Witness):
+        def require_held(self,supplied):
+            if fault=="fence" and effects: raise journal.JournalError("fence unavailable")
+    options=fenced_call(pin,monkeypatch,tmp_path,FailingWitness())
+    def unconfirmed(*_): raise replay.ReplayBlocked("attempt_storage_unconfirmed")
+    monkeypatch.setattr(type(options["attempts"]),"record",unconfirmed)
+    expected={"fence":"durable_fence_unconfirmed","catalogue":"unreviewed_database_behavior",
+              "receipt":"attempt_storage_unconfirmed"}[fault]
+    with pytest.raises(replay.ReplayBlocked,match=expected):
+        asyncio.run(replay.replay_with_fence(Connection(),complete.encode(),pin,**options))
+    assert effects == (["delete"]*6 if fault!="catalogue" else [])+["rollback"]
 
 
-def test_fence_bound_to_one_postgres_target_and_operation(fixture_history, monkeypatch):
+def test_fence_bound_to_one_postgres_target_and_operation(fixture_history, monkeypatch, tmp_path):
     _, complete, pin = fixture_history
     token="55555555-5555-4555-8555-555555555555"
     field=replay.replay_binding(pin,"42")
@@ -169,7 +219,7 @@ def test_fence_bound_to_one_postgres_target_and_operation(fixture_history, monke
             raise journal.JournalError("no live custodian")
 
     monkeypatch.setattr(replay,"UnixReplayFenceClient",FenceClient)
-    options={"database_oid":"42","operation_id":token,"receipt":receipt,"custodian":FenceClient()}
+    options=fenced_call(pin,monkeypatch,tmp_path,FenceClient())
     for overrides,reason in (
         ({"database_oid":"43"},"fence_target_or_operation_mismatch"),
         ({"operation_id":SUBJECT},"fence_target_or_operation_mismatch"),
@@ -201,9 +251,10 @@ def test_lost_start_ack_never_enters_transaction_or_retries(fixture_history, mon
             anchor.start_once(supplied)
             raise OSError("reply lost after durable write")
 
-    monkeypatch.setattr(replay,"UnixReplayFenceClient",LostAck)
+    class NotInTransaction:
+        def is_in_transaction(self): return False
+    options=fenced_call(pin,monkeypatch,tmp_path,LostAck()) | {"receipt":receipt}
     for _ in range(2):
         with pytest.raises(replay.ReplayBlocked,match="replay_start_unconfirmed_review_only"):
-            asyncio.run(replay.replay_with_fence(None,complete.encode(),pin,database_oid="42",
-                        operation_id=token,receipt=receipt,custodian=LostAck()))
+            asyncio.run(replay.replay_with_fence(NotInTransaction(),complete.encode(),pin,**options))
     assert ReplayFenceAnchor(path,**profile).require_held(receipt)==receipt

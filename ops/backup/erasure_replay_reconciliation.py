@@ -123,16 +123,8 @@ def _attempt(authority,oid,operation,receipt,xid):
 
 
 async def replay_once(conn,body,authority,*,database_oid,operation_id,receipt,custodian,attempts):
-    require(type(attempts) is AttemptLog,"private_attempt_log_required")
-    await asyncio.to_thread(attempts.ensure_unused,operation_id)
-
-    async def before_commit(held):
-        xid=await held.fetchval("SELECT pg_current_xact_id()::text")
-        require(type(xid) is str and XID.fullmatch(xid),"transaction_identity_unavailable")
-        await asyncio.to_thread(attempts.record,_attempt(authority,database_oid,operation_id,receipt,xid))
-
     return await replay_with_fence(conn,body,authority,database_oid=database_oid,
-        operation_id=operation_id,receipt=receipt,custodian=custodian,_before_commit=before_commit)
+        operation_id=operation_id,receipt=receipt,custodian=custodian,attempts=attempts)
 
 
 async def reconcile_commit(admin,authority,*,database_oid,operation_id,receipt,custodian,attempts):

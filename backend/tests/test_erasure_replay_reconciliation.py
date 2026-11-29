@@ -10,6 +10,7 @@ ROOT=Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(ROOT))
 try:
     from ops.backup import erasure_replay_reconciliation as rec
+    from ops.backup import erasure_quarantine_replay as replay
     from ops.backup.erasure_quarantine_replay import Authority, ReplayBlocked, replay_binding
     from ops.backup.erasure_journal import Head
     from ops.backup.erasure_replay_fence import Reservation
@@ -32,6 +33,7 @@ def setup(tmp_path,monkeypatch):
     class Witness:
         def require_held(self,value): assert value==receipt
     monkeypatch.setattr(rec,"UnixReplayFenceClient",Witness)
+    monkeypatch.setattr(replay,"UnixReplayFenceClient",Witness)
     return pin, {"database_oid":"42","operation_id":OP,"receipt":receipt,
                  "custodian":Witness(),"attempts":log}, record
 

@@ -50,7 +50,6 @@ def _body_hash(body):
 
 class SQLiteAnchor:
     """Trusted custodian-only file. Missing/corrupt state never initializes itself."""
-    _schema_objects = frozenset({("table", "anchor"), ("table", "attempts")})
     def __init__(self, path, *, scope, generation, location):
         genesis(scope)
         _uuid(generation)
@@ -140,7 +139,7 @@ class SQLiteAnchor:
                 or connection.execute("PRAGMA user_version").fetchone()[0] != _SCHEMA):
             raise AnchorError("unsupported custodian schema")
         objects = connection.execute("SELECT type,name FROM sqlite_schema WHERE type IN ('table','view','trigger')").fetchall()
-        if {(row[0], row[1]) for row in objects} != self._schema_objects:
+        if {(row[0], row[1]) for row in objects} != {("table", "anchor"), ("table", "attempts")}:
             raise AnchorError("unsupported custodian objects")
         rows = connection.execute("SELECT * FROM anchor").fetchall()
         if len(rows) != 1:

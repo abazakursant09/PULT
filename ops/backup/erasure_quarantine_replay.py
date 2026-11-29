@@ -141,13 +141,12 @@ async def _digest_protected(conn, tables, account_id):
 
 
 async def replay_quarantined(conn, journal_body, authority, *, custodian):
-    """Observation-only synthetic reference; not the fenced path."""
+    """Validate the current journal without opening a database transaction."""
     require(type(custodian) is CurrentCustodianHead, "independent_custodian_required")
     require(type(authority) is Authority, "invalid_fixture_authority")
-    # Do not touch the DB when a previously valid local receipt is no longer latest.
-    async def verify():
-        await custodian.require_exact(authority.head)
-    return await _apply(conn, journal_body, authority, verify)
+    await custodian.require_exact(authority.head)
+    validate_history(journal_body,authority)
+    return "VALIDATED_CURRENT_JOURNAL_ONLY"
 
 
 def replay_binding(authority, database_oid):
@@ -162,13 +161,17 @@ def replay_binding(authority, database_oid):
 
 
 async def replay_with_fence(conn,journal_body,authority,*,database_oid,operation_id,receipt,custodian,
-                            _before_commit=None):
-    """Replay only with a durable exact target receipt verified by its custodian."""
+                            attempts):
+    """Replay on a dedicated connection with a mandatory durable XID receipt."""
+    from ops.backup.erasure_replay_reconciliation import AttemptLog, XID, _attempt
+
     expected = replay_binding(authority,database_oid)
     require(type(custodian) is UnixReplayFenceClient and type(receipt) is Reservation,
             "durable_fence_required")
     require(uuid4(operation_id) and (receipt.token,receipt.head,receipt.binding)==(
             operation_id,authority.head,expected),"fence_target_or_operation_mismatch")
+    require(type(attempts) is AttemptLog,"private_attempt_log_required")
+    await asyncio.to_thread(attempts.ensure_unused,operation_id)
 
     async def verify():
         try:
@@ -182,27 +185,34 @@ async def replay_with_fence(conn,journal_body,authority,*,database_oid,operation
         except (JournalError,OSError,ValueError):
             raise ReplayBlocked("replay_start_unconfirmed_review_only") from None
 
+    async def before_commit(held):
+        xid=await held.fetchval("SELECT pg_current_xact_id()::text")
+        require(type(xid) is str and XID.fullmatch(xid),"transaction_identity_unavailable")
+        await asyncio.to_thread(attempts.record,_attempt(authority,database_oid,operation_id,receipt,xid))
+
     return await _apply(conn,journal_body,authority,verify,database_oid=database_oid,
-                        start_once=start_once,before_commit=_before_commit)
+                        start_once=start_once,before_commit=before_commit)
 
 
-async def _apply(conn,journal_body,authority,verify,*,database_oid=None,start_once=None,before_commit=None):
+async def _apply(conn,journal_body,authority,verify,*,database_oid,start_once,before_commit):
     await verify()
     validate_history(journal_body, authority)
-    if start_once is not None:
-        await start_once()
+    require(not conn.is_in_transaction(),"operator_requires_top_level_transaction")
+    await start_once()
+    require(not conn.is_in_transaction(),"operator_requires_top_level_transaction")
     account = authority.account_id
     async with conn.transaction(isolation="serializable"):
         await conn.execute("SET LOCAL search_path=pg_catalog,public,pg_temp")
         require(await conn.fetchval(FENCE, DATABASE, authority.cluster_id), "offline_quarantine_required")
-        if database_oid is not None:
-            require(await conn.fetchval("SELECT oid::text FROM pg_database WHERE datname=current_database()")
-                    == database_oid, "database_oid_mismatch")
+        require(await conn.fetchval("SELECT oid::text FROM pg_database WHERE datname=current_database()")
+                == database_oid, "database_oid_mismatch")
         require(await conn.fetchval("SELECT version_num FROM public.alembic_version") == SCHEMA,
                 "unreviewed_schema")
         tables = [row["tablename"] for row in await conn.fetch(TABLES)]
         require(len(tables) <= 200 and set(OWNERS).issubset(tables)
                 and all(TABLE_NAMES.fullmatch(table) for table in tables), "unreviewed_table_catalogue")
+        names = ",".join(f'ONLY public."{table}"' for table in tables)
+        await conn.execute(f"LOCK TABLE {names} IN SHARE ROW EXCLUSIVE MODE")
         require(not await conn.fetchval("""
             SELECT EXISTS (SELECT FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
               WHERE n.nspname='public' AND (c.relkind IN ('f','p') OR c.relrowsecurity))
@@ -212,9 +222,13 @@ async def _apply(conn,journal_body,authority,verify,*,database_oid=None,start_on
             OR EXISTS (SELECT FROM pg_rewrite r JOIN pg_class c ON c.oid=r.ev_class
               JOIN pg_namespace n ON n.oid=c.relnamespace
               WHERE n.nspname='public' AND r.ev_type IN ('2','3','4') AND r.ev_enabled<>'D')
+            OR EXISTS (SELECT FROM pg_inherits i JOIN pg_class c ON c.oid IN (i.inhrelid,i.inhparent)
+                       WHERE c.relnamespace='public'::regnamespace)
+            OR EXISTS (SELECT FROM pg_constraint k JOIN pg_class child ON child.oid=k.conrelid
+                       JOIN pg_class parent ON parent.oid=k.confrelid WHERE k.contype='f'
+                       AND (child.relnamespace='public'::regnamespace) <>
+                           (parent.relnamespace='public'::regnamespace))
         """), "unreviewed_database_behavior")
-        names = ",".join(f'public."{table}"' for table in tables)
-        await conn.execute(f"LOCK TABLE {names} IN SHARE ROW EXCLUSIVE MODE")
         for table in tables:
             size = await conn.fetchval(
                 f'SELECT count(*) FROM (SELECT 1 FROM public."{table}" LIMIT {MAX_FIXTURE_ROWS+1}) bounded')
@@ -229,7 +243,7 @@ async def _apply(conn,journal_body,authority,verify,*,database_oid=None,start_on
         # Children before parents; all queries are fixed ownership predicates.
         for table in ("imported_finance_rows", "decisions", "marketplace_stores",
                       "marketplace_accounts", "workspaces", "users"):
-            await conn.execute(f'DELETE FROM public."{table}" WHERE {OWNERS[table]}', account)
+            await conn.execute(f'DELETE FROM ONLY public."{table}" WHERE {OWNERS[table]}', account)
         for table, predicate in OWNERS.items():
             require(not await conn.fetchval(f'SELECT EXISTS(SELECT 1 FROM public."{table}" WHERE {predicate})',
                                             account), "fixture_replay_residue")
@@ -238,6 +252,5 @@ async def _apply(conn,journal_body,authority,verify,*,database_oid=None,start_on
         # A late observable head change aborts this transaction. This is not a lease
         # across the PostgreSQL commit boundary and never authorizes DB release.
         await verify()
-        if before_commit is not None:
-            await before_commit(conn)
+        await before_commit(conn)
     return "REPLAYED_IN_QUARANTINE_NO_RELEASE"

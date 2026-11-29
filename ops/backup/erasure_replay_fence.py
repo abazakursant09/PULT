@@ -38,6 +38,24 @@ _TRIGGERS["replay_started_insert"] = (
     "CREATE TRIGGER replay_started_insert BEFORE INSERT ON replay_started "
     "WHEN NOT EXISTS (SELECT 1 FROM replay_fence WHERE id=1) OR EXISTS (SELECT 1 FROM replay_started) "
     "BEGIN SELECT RAISE(ABORT,'replay start requires an unused fence'); END")
+_CATALOG = "SELECT type,name FROM sqlite_schema WHERE type IN ('table','view','trigger')"
+_EXTENSION = {("table", "replay_fence"), ("table", "replay_started")} | {
+    ("trigger", name) for name in _TRIGGERS}
+_BASE = {("table", "anchor"), ("table", "attempts")}
+_EXTENSION_NAMES = tuple(sorted(name for _,name in _EXTENSION))
+
+
+class _LegacyCatalogView:
+    """Project only the base catalogue, after checking the real schema at the caller."""
+
+    def __init__(self,conn):
+        self.conn=conn
+
+    def execute(self,statement):
+        if statement==_CATALOG:
+            parameter_slots=",".join("?" for _ in _EXTENSION_NAMES)
+            return self.conn.execute(statement+" AND name NOT IN ("+parameter_slots+")",_EXTENSION_NAMES)
+        return self.conn.execute(statement)
 
 
 @dataclass(frozen=True)
@@ -56,8 +74,6 @@ class Reservation:
 
 class ReplayFenceAnchor(SQLiteAnchor):
     """Synthetic opt-in schema. Legacy anchor readers block rather than downgrade."""
-    _schema_objects = (SQLiteAnchor._schema_objects | {("table", "replay_fence"), ("table", "replay_started")} |
-                       {("trigger", name) for name in _TRIGGERS})
 
     def __init__(self, path, *, scope, generation, location):
         if scope != SCOPE:
@@ -83,11 +99,13 @@ class ReplayFenceAnchor(SQLiteAnchor):
         self.load()
 
     def _load(self, conn):
-        parent = super()._load(conn)
+        if not conn.in_transaction or {tuple(row) for row in conn.execute(_CATALOG)} != _BASE | _EXTENSION:
+            raise AnchorError("unsupported custodian objects")
         definitions = dict(conn.execute(
             "SELECT name,sql FROM sqlite_schema WHERE type='trigger' OR name IN ('replay_fence','replay_started')"))
         if definitions != dict(_TRIGGERS, replay_fence=_TABLE, replay_started=_STARTED):
             raise AnchorError("replay fence schema mismatch")
+        parent = super()._load(_LegacyCatalogView(conn))
         row = conn.execute("SELECT * FROM replay_fence").fetchone()
         if row is not None:
             stored=Reservation(row["token"], Head(row["seq"],row["digest"]), row["revision"],row["binding"])
