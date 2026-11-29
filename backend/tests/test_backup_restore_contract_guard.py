@@ -20,6 +20,7 @@ BACKUP_COMPOSE = REPO / "docker-compose.backup.yml"
 DOCKERFILE = OPS / "Dockerfile"
 BACKUP_SH = OPS / "backup.sh"
 RESTORE_SH = OPS / "restore.sh"
+RESTORE_CI_FIXTURE = OPS / "tests/restore-quarantine-fixture.sh"
 BACKUP_ENV = OPS / ".env.example"
 RESTORE_ENV = OPS / "restore.env.example"
 BACKEND_ENV = BACKEND / ".env.example"
@@ -47,7 +48,7 @@ def _code_only(text: str) -> str:
 
 
 def test_all_backup_files_exist():
-    for p in (BACKUP_COMPOSE, DOCKERFILE, BACKUP_SH, RESTORE_SH, BACKUP_ENV, RESTORE_ENV,
+    for p in (BACKUP_COMPOSE, DOCKERFILE, BACKUP_SH, RESTORE_SH, RESTORE_CI_FIXTURE, BACKUP_ENV, RESTORE_ENV,
               WORKFLOW, POLICY):
         assert p.is_file(), f"missing backup foundation file: {p.relative_to(REPO)}"
 
@@ -79,7 +80,7 @@ def test_backup_uses_custom_format_and_no_plaintext_upload():
 
 
 def test_no_insecure_tls_and_no_public_acl():
-    for p in (BACKUP_SH, RESTORE_SH, OPS / "ci_negative.sh", BACKUP_ENV, RESTORE_ENV, BACKUP_COMPOSE):
+    for p in (BACKUP_SH, RESTORE_SH, RESTORE_CI_FIXTURE, OPS / "ci_negative.sh", BACKUP_ENV, RESTORE_ENV, BACKUP_COMPOSE):
         low = _code_only(_read(p)).lower()
         assert "--no-check-certificate" not in low, f"{p.name}: TLS verify must not be disabled"
         assert "insecure" not in low, f"{p.name}: no insecure TLS"
@@ -155,6 +156,15 @@ def test_workflow_pins_images_and_actions_and_readonly_perms():
 def test_workflow_separates_source_and_target():
     w = _read(WORKFLOW)
     assert "source" in w.lower() and "target" in w.lower(), "restore must target a separate DB, not the source"
+
+
+def test_default_runner_cannot_select_the_synthetic_restore_fixture():
+    code = _code_only(_read(DOCKERFILE))
+    synthetic, runner = code.split("FROM runner-base AS synthetic-restore-ci\n", 1)[1].split("FROM runner-base AS runner\n", 1)
+    assert synthetic.strip().endswith("COPY --chmod=0755 tests/restore-quarantine-fixture.sh /usr/local/bin/restore.sh")
+    assert runner.strip() == "COPY --chmod=0755 restore.sh /usr/local/bin/restore.sh"
+    assert not yaml.safe_load(_read(BACKUP_COMPOSE))["services"]["pg-backup"]["build"].get("target")
+    assert "--target synthetic-restore-ci" in _read(WORKFLOW)
 
 
 def test_ignores_block_dumps_and_keys():

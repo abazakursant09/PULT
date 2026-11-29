@@ -17,6 +17,36 @@ from spent_marker import store_pin
 AUTHORITY=62535
 HERE=Path(__file__).resolve().parent
 CRASH_STAGES=("after_create","after_pending_sync","after_replace","after_commit_sync")
+RESTORE_HOLD="restore: HOLD: fresh independent reconciliation required\n"
+
+
+def check_restore_entry_hold(root, checkpoint_digest):
+    """Invoke the exact default entry with a valid old checkpoint and no live proof."""
+    tools=root/"bin"
+    tools.mkdir()
+    trace=root/"trace"
+    for name in ("rclone","pg_restore","psql","age","integrity.sh"):
+        stub=tools/name
+        stub.write_text('#!/bin/sh\nprintf "%s\\n" "$0" >> "$TRACE"\nexit 97\n')
+        stub.chmod(0o755)
+    checkpoint=root/"checkpoint"
+    checkpoint.write_text("pult-erasure-checkpoint-v1\nscope synthetic\nsequence 1\n"
+                          f"backup-sha256 {checkpoint_digest}\ncoverage complete\n")
+    identity=root/"identity"
+    identity.write_text("synthetic-placeholder\n")
+    env={"PATH":str(tools),"TRACE":str(trace),"LC_ALL":"C","PGHOST":"invalid.invalid",
+         "PGUSER":"synthetic","PGDATABASE":"synthetic","RESTORE_S3_ENDPOINT":"https://invalid.invalid",
+         "RESTORE_S3_BUCKET":"synthetic","RESTORE_S3_ACCESS_KEY_ID":"synthetic",
+         "RESTORE_S3_SECRET_ACCESS_KEY":"synthetic","RESTORE_OBJECT_KEY":"synthetic",
+         "BACKUP_RESTORE_IDENTITY_FILE":str(identity),"RESTORE_ERASURE_CHECKPOINT_FILE":str(checkpoint),
+         "RESTORE_ERASURE_CHECKPOINT_SHA256":hashlib.sha256(checkpoint.read_bytes()).hexdigest(),
+         "RESTORE_ERASURE_EXPECTED_SCOPE":"synthetic","RESTORE_ERASURE_EXPECTED_SEQUENCE":"1",
+         "RESTORE_ERASURE_EXPECTED_CIPHER_SHA256":checkpoint_digest}
+    source=HERE/"default-restore.sh"
+    checked=subprocess.run(["/bin/sh",str(source)],cwd=root,env=env,
+                           capture_output=True,text=True,timeout=5)
+    assert (checked.returncode,checked.stdout,checked.stderr)==(75,"",RESTORE_HOLD)
+    assert not trace.exists()
 
 
 def external_actor(uid,path,pin,operation,binding,write,*,crash_at=None):
@@ -51,7 +81,7 @@ def prove():
          tempfile.TemporaryDirectory(prefix="pult-external-spent-") as external_dir:
         pair,authority=Path(pair_dir),Path(external_dir)
         for root in (pair,authority): root.chmod(0o755)
-        for case in ("joint_rollback","lost_after_rollback","lost_before_first","different_binding",
+        for case in ("joint_rollback","all_sources_rollback_restore_entry","lost_after_rollback","lost_before_first","different_binding",
                      "incomplete_transition","lost_write_answer","race",*CRASH_STAGES):
             op=str(uuid.uuid4())
             digest=hashlib.sha256(("synthetic-external:"+case).encode()).hexdigest()
@@ -150,7 +180,16 @@ def prove():
                     intent.unlink()
                 assert contents(role)==old[role] and store_pin(paths[role])==pins[role]
             assert contents(AUTHORITY)==saved and saved[op+".state"]==b"SPENT "+wire
-            if case=="lost_after_rollback":
+            if case=="all_sources_rollback_restore_entry":
+                assert attempt()=="HOLD_EXTERNAL_SPENT"
+                shadow.write_bytes(old[AUTHORITY][shadow.name])
+                assert all(contents(role)==old[role] and store_pin(paths[role])==pins[role]
+                           for role in paths)
+                check_restore_entry_hold(pair,digest)
+                assert all(contents(role)==old[role] and store_pin(paths[role])==pins[role]
+                           for role in paths)
+                controls[case]="HOLD_BEFORE_S3_OR_POSTGRES_WITHOUT_FRESH_REVIEW"
+            elif case=="lost_after_rollback":
                 shadow.unlink()  # Deliberately lose the single record, leaving the directory and pin intact.
                 assert store_pin(paths[AUTHORITY])==pins[AUTHORITY] and not contents(AUTHORITY)
                 assert attempt()=="HOLD_EXTERNAL_UNAVAILABLE"
@@ -182,13 +221,18 @@ def ci_main():
             target=source/name
             target.write_bytes((HERE/name).read_bytes())
             target.chmod(0o444)
+        restore=source/"default-restore.sh"
+        restore.write_bytes((HERE.parents[1]/"restore.sh").read_bytes())
+        restore.chmod(0o444)
         source.chmod(0o555)
         command=("import json,sys;sys.path.insert(0,sys.argv[1]);"
                  "from external_spent_native_proof import prove;print(json.dumps(prove()))")
         result=subprocess.run([sys.executable,"-I","-S","-B","-c",command,str(source)],cwd=source,
                               capture_output=True,text=True,timeout=90,check=True)
         verdict=json.loads(result.stdout)
-        if verdict["result"]!="PASS_SYNTHETIC_EXTERNAL_SPENT_SURVIVES_JOINT_ROLLBACK":
+        if (verdict["result"]!="PASS_SYNTHETIC_EXTERNAL_SPENT_SURVIVES_JOINT_ROLLBACK"
+                or verdict["controls"].get("all_sources_rollback_restore_entry")
+                !="HOLD_BEFORE_S3_OR_POSTGRES_WITHOUT_FRESH_REVIEW"):
             raise RuntimeError("synthetic_external_proof_missing")
         print(json.dumps(verdict))
 

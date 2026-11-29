@@ -7,7 +7,7 @@
 # no runtime download):
 #   - rclone v1.75.0  (S3 client)      sha256 aa2804e0…cabafbaa  (official SHA256SUMS)
 #   - age    v1.3.1   (file encryption) sha256 bdc69c09…f51377  (GitHub release asset, TLS)
-FROM postgres:16-alpine@sha256:57c72fd2a128e416c7fcc499958864df5301e940bca0a56f58fddf30ffc07777
+FROM postgres:16-alpine@sha256:57c72fd2a128e416c7fcc499958864df5301e940bca0a56f58fddf30ffc07777 AS runner-base
 
 USER root
 
@@ -33,10 +33,18 @@ RUN set -eu; \
     rclone version | head -1; age --version
 
 # Runner scripts are baked in (self-contained image; no host bind mounts of code at runtime).
-COPY --chmod=0755 backup.sh restore.sh erasure-checkpoint.sh integrity.sh seed_synthetic.sh ci_negative.sh /usr/local/bin/
+COPY --chmod=0755 backup.sh erasure-checkpoint.sh integrity.sh /usr/local/bin/
 
 WORKDIR /work
 USER 10002:10002
 # Reset the postgres image entrypoint so this runner never tries to start a database.
 ENTRYPOINT []
 CMD ["backup.sh"]
+
+# Explicit, local CI target only; default builds cannot run the fixture.
+FROM runner-base AS synthetic-restore-ci
+COPY --chmod=0755 seed_synthetic.sh ci_negative.sh /usr/local/bin/
+COPY --chmod=0755 tests/restore-quarantine-fixture.sh /usr/local/bin/restore.sh
+
+FROM runner-base AS runner
+COPY --chmod=0755 restore.sh /usr/local/bin/restore.sh

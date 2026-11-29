@@ -792,7 +792,8 @@ def test_synthetic_ci_preserves_normal_offline_tests_and_original_real_uid_proof
     assert offline["working-directory"] == "backend"
     commands = offline["run"].splitlines()
     assert shlex.split(commands[0]) == ["pip", "install", "--require-hashes", "-r", "requirements-ci.lock"]
-    tests = ["test_backup_restore_contract_guard.py", "test_backup_verifier.py", "test_restore_erasure_checkpoint.py",
+    tests = ["test_backup_restore_contract_guard.py", "test_backup_private_work.py",
+             "test_backup_verifier.py", "test_restore_erasure_checkpoint.py",
              "test_erasure_journal.py", "test_erasure_journal_s3.py", "test_erasure_anchor.py",
              "test_erasure_anchor_process.py", "test_erasure_custodian.py", "test_erasure_custodian_host.py"]
     assert len(commands) == 2
