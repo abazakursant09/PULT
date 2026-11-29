@@ -96,8 +96,16 @@ both SHA-256s/sizes/object-key/tool versions.
 
 ### Erasure blocking foundation (not automatic replay or application admission)
 
-`restore.sh` now requires an independently trusted complete erasure checkpoint
-before fetching S3 content. This is a deliberately conservative availability
+`restore.sh` in the default runner returns **HOLD** (exit 75) before reading
+credentials, fetching S3 content or contacting PostgreSQL. No live independent
+reconciliation provider is integrated yet. A stale READY state, a matching empty
+checkpoint, flags and environment variables cannot override this hold. Keep the
+target isolated; there is no application-release path in this runner.
+
+The explicitly built, local-only `synthetic-restore-ci` image retains the
+isolated restore exercise. It requires a complete erasure checkpoint before
+fetching its synthetic S3 content. An empty checkpoint still does not constitute
+fresh reconciliation. The checkpoint check is a deliberately conservative availability
 tradeoff: **any nonempty history blocks the entire restore**, even if those UUIDs
 are absent from `users`. No descendant/ownerless data is assumed erased and no
 automatic `DELETE` is attempted. Intent/partial/completed erasures all require

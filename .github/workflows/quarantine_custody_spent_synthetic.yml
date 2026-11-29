@@ -5,6 +5,7 @@ on:
     paths:
       - .github/workflows/quarantine_custody_spent_synthetic.yml
       - backend/requirements-ci.lock
+      - ops/backup/restore.sh
       - ops/backup/tests/quarantine_review_spent/**
   workflow_dispatch:
 
@@ -30,5 +31,5 @@ jobs:
         run: sudo -n -- unshare --net "$(command -v python)" -B -m pytest --noconftest -q -p no:cacheprovider ops/backup/tests/quarantine_review_spent
       - name: Exercise pinned Linux principals and stale restores with no network
         run: sudo -n -- unshare --net "$(command -v python)" -B ops/backup/tests/quarantine_review_spent/native_proof.py
-      - name: Exercise independent external write and crash controls with no network
+      - name: Exercise external rollback, crash controls and default restore HOLD with no network
         run: sudo -n -- unshare --net "$(command -v python)" -B ops/backup/tests/quarantine_review_spent/external_spent_native_proof.py

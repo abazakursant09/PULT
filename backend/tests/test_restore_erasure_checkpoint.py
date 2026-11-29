@@ -70,7 +70,7 @@ def test_well_formed_but_wrong_checkpoint_digest_rejected(tmp_path):
 
 
 def test_restore_wires_guard_before_fetch_and_quarantine_before_terminal_outcome():
-    text = (OPS / 'restore.sh').read_text()
+    text = (OPS / 'tests/restore-quarantine-fixture.sh').read_text()
     assert text.index('erasure-checkpoint.sh') < text.index('log "fetch manifest')
     assert '[ "$MAN_CIPHER_SHA" = "$RESTORE_ERASURE_EXPECTED_CIPHER_SHA256" ]' in text
     assert text.index('integrity.sh ||') < text.index('ALLOW_CONNECTIONS false')
@@ -149,7 +149,7 @@ fi''',
     shell='C:/Program Files/Git/usr/bin/sh.exe' if os.name=='nt' else shutil.which('sh')
     prefix='TOOL_DIR=$(cygpath -u "$TOOL_DIR"); ' if os.name=='nt' else ''
     source=prefix+'export PATH="$TOOL_DIR:$PATH"; exec /bin/sh "$RESTORE"'
-    env['RESTORE']=(OPS/'restore.sh').as_posix()
+    env['RESTORE']=(OPS/'tests/restore-quarantine-fixture.sh').as_posix()
     result=subprocess.run([shell,'-c',source],env=env,capture_output=True,text=True,timeout=15)
     trace=(tmp_path/'trace').read_text().splitlines() if (tmp_path/'trace').exists() else []
     if scenario=='empty':

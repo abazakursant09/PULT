@@ -274,7 +274,13 @@ jobs:
           PY
 
       - name: Build backup runner image (pinned base + pinned rclone/age, hash-verified)
-        run: docker buildx build --load -t pult-backup:ci ops/backup
+        run: |
+          set -euo pipefail
+          docker buildx build --load -t pult-backup:default-ci ops/backup
+          ISOLATED="$(docker run --rm --network none --read-only pult-backup:default-ci restore.sh 2>&1)" && exit 1
+          test "$?" = 75
+          test "$ISOLATED" = 'restore: HOLD: fresh independent reconciliation required'
+          docker buildx build --load --target synthetic-restore-ci -t pult-backup:ci ops/backup
 
       - name: Build checksum-verified MinIO test image
         run: docker buildx build --load --platform linux/amd64 -t "$MINIO_IMAGE" ops/pitr/minio-test
