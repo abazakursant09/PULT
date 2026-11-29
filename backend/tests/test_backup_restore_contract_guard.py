@@ -162,7 +162,10 @@ def test_default_runner_cannot_select_the_synthetic_restore_fixture():
     code = _code_only(_read(DOCKERFILE))
     synthetic, runner = code.split("FROM runner-base AS synthetic-restore-ci\n", 1)[1].split("FROM runner-base AS runner\n", 1)
     assert synthetic.strip().endswith("COPY --chmod=0755 tests/restore-quarantine-fixture.sh /usr/local/bin/restore.sh")
-    assert runner.strip() == "COPY --chmod=0755 restore.sh /usr/local/bin/restore.sh"
+    assert runner.strip().splitlines() == [
+        "COPY --chmod=0755 restore.sh /usr/local/bin/restore.sh",
+        "COPY --chmod=0444 restore_reconcile.py /usr/local/bin/restore_reconcile.py",
+    ]
     assert not yaml.safe_load(_read(BACKUP_COMPOSE))["services"]["pg-backup"]["build"].get("target")
     assert "--target synthetic-restore-ci" in _read(WORKFLOW)
 

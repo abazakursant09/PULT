@@ -97,10 +97,31 @@ both SHA-256s/sizes/object-key/tool versions.
 ### Erasure blocking foundation (not automatic replay or application admission)
 
 `restore.sh` in the default runner returns **HOLD** (exit 75) before reading
-credentials, fetching S3 content or contacting PostgreSQL. No live independent
-reconciliation provider is integrated yet. A stale READY state, a matching empty
-checkpoint, flags and environment variables cannot override this hold. Keep the
-target isolated; there is no application-release path in this runner.
+restore credentials, fetching S3 content or contacting PostgreSQL unless a fresh
+independent signature verifies. A valid signature only changes the outcome to
+`READY_FOR_SEPARATE_REVIEW` (exit 76, still a stop). Neither path opens the database.
+The default image has no mounted authority, trust pin, or interpreter runtime.
+The synthetic CI fixture is not an alternative production command.
+
+For a trusted deployment, the platform operator must mount a reviewed isolated
+Python runtime (including the locked Ed25519 verifier dependency) at
+`/usr/local/bin/restore-review-runtime`, and provision root-owned
+`/usr/local/bin/restore-review-trust` with a read-only raw 32-byte Ed25519 public pin
+`independent.ed25519.pub` and the Unix endpoint `independent.sock`. These paths
+must be immutable to the runner and not restored from backups. No live source,
+key, mount, or deployment is provisioned by this change.
+
+For each invocation the verifier sends one canonical JSON request and closes its
+write half. The request includes a fresh random nonce, the protocol purpose
+`pult.restore.reconciliation-review.v1`, the result to attest
+`INDEPENDENTLY_RECONCILED`, and exact scope, opaque target identity
+(`RESTORE_REVIEW_TARGET_ID`), sequence, checkpoint digest and backup digest. An
+independent authority may return a raw 64-byte Ed25519 signature over those exact
+bytes and close the connection **only after** comparing these fields with its own
+current reconciled evidence. A signer that echoes the caller's claims, or a
+legacy checkpoint without a fresh signature, is not a trusted source. The client
+uses a single monotonic four-second exchange window, with no retries or cached
+answers. Invalid, mismatched, expired and unavailable replies remain HOLD.
 
 The explicitly built, local-only `synthetic-restore-ci` image retains the
 isolated restore exercise. It requires a complete erasure checkpoint before

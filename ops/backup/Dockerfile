@@ -48,3 +48,4 @@ COPY --chmod=0755 tests/restore-quarantine-fixture.sh /usr/local/bin/restore.sh
 
 FROM runner-base AS runner
 COPY --chmod=0755 restore.sh /usr/local/bin/restore.sh
+COPY --chmod=0444 restore_reconcile.py /usr/local/bin/restore_reconcile.py

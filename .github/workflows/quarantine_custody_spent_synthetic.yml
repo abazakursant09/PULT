@@ -6,6 +6,7 @@ on:
       - .github/workflows/quarantine_custody_spent_synthetic.yml
       - backend/requirements-ci.lock
       - ops/backup/restore.sh
+      - ops/backup/restore_reconcile.py
       - ops/backup/tests/quarantine_review_spent/**
   workflow_dispatch:
 
@@ -33,3 +34,5 @@ jobs:
         run: sudo -n -- unshare --net "$(command -v python)" -B ops/backup/tests/quarantine_review_spent/native_proof.py
       - name: Exercise external rollback, crash controls and default restore HOLD with no network
         run: sudo -n -- unshare --net "$(command -v python)" -B ops/backup/tests/quarantine_review_spent/external_spent_native_proof.py
+      - name: Verify the signed restore review handshake without S3 or PostgreSQL
+        run: sudo -n -- unshare --net "$(command -v python)" -B ops/backup/tests/quarantine_review_spent/restore_reconcile_native.py
