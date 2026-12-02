@@ -41,13 +41,13 @@ describe('support delivery honesty while no delivery endpoint exists', () => {
     expect(localStorage.getItem('bp_support_tickets')).toBe(existing)
   })
 
-  it('preserves existing contact links without activating a new address', () => {
+  it('uses the support address for both mailto links without adding site delivery', () => {
     render(<SupportPage />)
     const links = screen.getAllByRole('link').filter(link => link.getAttribute('href')?.startsWith('mailto:'))
     expect(links).toHaveLength(2)
-    links.forEach(link => expect(link).toHaveAttribute('href', 'mailto:hello@biznes-pult.ru'))
-    expect(screen.getByRole('link', { name: 'hello@biznes-pult.ru' })).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Открыть почтовое приложение' })).toHaveAttribute('href', 'mailto:hello@biznes-pult.ru')
+    links.forEach(link => expect(link).toHaveAttribute('href', 'mailto:support@pult-os.ru'))
+    expect(screen.getByRole('link', { name: 'support@pult-os.ru' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Открыть почтовое приложение' })).toHaveAttribute('href', 'mailto:support@pult-os.ru')
   })
 
   it('contains no fake local-ticket or delivery side effect', () => {
@@ -98,7 +98,7 @@ describe('support delivery honesty while no delivery endpoint exists', () => {
 
   it('has only declared destinations, real anchors and visible account navigation', () => {
     const { container } = render(<SupportPage />)
-    const allowed = new Set(['/', '/login', '/dashboard', '/dashboard/stores', '/forgot-password', 'mailto:hello@biznes-pult.ru', '#top', '#contact'])
+    const allowed = new Set(['/', '/login', '/dashboard', '/dashboard/stores', '/forgot-password', 'mailto:support@pult-os.ru', '#top', '#contact'])
     for (const link of screen.getAllByRole('link')) {
       const href = link.getAttribute('href')!
       expect(allowed.has(href), href).toBe(true)
