@@ -62,8 +62,8 @@ export default function SupportPage() {
             <div className={styles.mailIcon} aria-hidden="true"><Mail strokeWidth={1.5} /></div>
             <h2 className={styles.panelTitle} id="contact-title">Связаться по почте</h2>
             <p className={styles.contactLead}>Адрес для обращения в поддержку:</p>
-            <a className={styles.email} href="mailto:hello@biznes-pult.ru">hello@biznes-pult.ru</a>
-            <a className={styles.primary} href="mailto:hello@biznes-pult.ru">Открыть почтовое приложение<ArrowRight aria-hidden="true" strokeWidth={1.7} /></a>
+            <a className={styles.email} href="mailto:support@pult-os.ru">support@pult-os.ru</a>
+            <a className={styles.primary} href="mailto:support@pult-os.ru">Открыть почтовое приложение<ArrowRight aria-hidden="true" strokeWidth={1.7} /></a>
             <p className={styles.mailExplain}>Письмо нужно отправить в вашем почтовом приложении самостоятельно. Эта кнопка только открывает его.</p>
             <div className={styles.delivery} role="note" aria-label="Отправка через сайт недоступна">
               <p className={styles.deliveryTitle}><Info aria-hidden="true" strokeWidth={1.5} />Отправка через сайт недоступна</p>

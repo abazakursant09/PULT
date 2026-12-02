@@ -18,8 +18,7 @@ describe('privacy policy identifies the personal-data operator', () => {
     for (const field of ['ИНН', 'ОГРН', 'Адрес']) {
       expect(src).toMatch(new RegExp(`${field}[^\\n]*\\[УКАЗАТЬ`))
     }
-    // A contact for data-subject requests is a real, working address.
-    expect(src).toMatch(/hello@biznes-pult\.ru/)
+    expect(src).toContain('Контакт по вопросам обработки персональных данных: support@pult-os.ru')
   })
 
   it('does not present a placeholder as a real filled-in requisite', () => {
@@ -38,7 +37,7 @@ describe('deletion wording matches the soft-delete implementation', () => {
     expect(src).toMatch(/деактивируется/)
     expect(src).toMatch(/не стираются немедленно|сохраняются в деактивированном виде/)
     // Erasure is a manual request to a real address, within a stated window.
-    expect(src).toMatch(/hello@biznes-pult\.ru/)
+    expect(src).toContain('направьте обращение на support@pult-os.ru с темой «Персональные данные»')
     expect(src).toMatch(/в течение 30 дней/)
   })
 
@@ -48,5 +47,18 @@ describe('deletion wording matches the soft-delete implementation', () => {
     // "удаляются вместе с аккаунтом" unconditionally — the soft delete does neither.
     expect(src).not.toMatch(/удаляются вместе с аккаунтом/)
     expect(src).not.toMatch(/хэш пароля\) удаляются в течение 30 дней/)
+  })
+})
+
+describe('pilot legal change notices', () => {
+  it.each(['agreement', 'privacy', 'rules', 'terms'])('uses seven days on /%s', route => {
+    const src = readFileSync(join(ROOT, 'app', route, 'page.tsx'), 'utf-8')
+    expect(src).toMatch(/не менее чем за 7 дней до вступления изменений в силу/)
+    expect(src).not.toMatch(/за 14 дней до вступления изменений в силу/)
+  })
+
+  it('does not change the separate offer refund window', () => {
+    const src = readFileSync(join(ROOT, 'app', 'offer', 'page.tsx'), 'utf-8')
+    expect(src).toContain('с момента оплаты прошло не более 14 дней')
   })
 })
