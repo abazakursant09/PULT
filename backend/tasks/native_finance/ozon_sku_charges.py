@@ -70,8 +70,10 @@ def _read(sheet, period, store, shop_id, order_sheet, products):
     # The amount parser treats unfamiliar preamble labels as possible filters.
     # Consume only the exact independently attested shop row; retain other metadata and all line numbers.
     report = ozon.reconcile_accruals(replace(sheet, rows=tuple((n,row) for n,row in sheet.rows if n not in metadata)))
-    if report is None or report.scope != period or report.reported_total != report.total:
+    if report is None or report.scope != period or report.reported_total is None:
         return None
+    if report.reported_total != report.total:
+        raise ReportError("Итог отчёта Ozon о начислениях не совпадает с суммой строк.")
     positions = _orders(order_sheet, products)
     header = sheet.rows[head][1]
     sku_col = _column(header,"sku","sku ozon")

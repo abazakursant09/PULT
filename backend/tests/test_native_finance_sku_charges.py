@@ -94,6 +94,19 @@ class Charges(unittest.TestCase):
             self.assertIsNone(expense_for(r,"Комиссия")["after"],inputs)
             self.assertEqual(r["movement"]["amount"],money(D(-140)))
 
+    def test_ozon_conflicting_accrual_total_blocks_only_its_month_in_either_order(self):
+        line = ("1","Вознаграждение Ozon","Комиссия",-100,86205,"SYNTH-9061",None)
+        previous = ozon_accruals("09","30",[line])
+        valid = ozon_accruals("10","31",[line])
+        conflicting = ozon_accruals("10","31",[line],wrong_total=True)
+        for first, second in ((valid,conflicting),(conflicting,valid)):
+            with self.subTest(valid_first=first == valid):
+                result = run("ozon",[*ozon_pair(),previous,first,second])
+                charge = expense_for(result,"Комиссия")
+                self.assertIsNone(charge["after"])
+                self.assertEqual(charge["before"]["amount"],money(D(100)))
+                self.assertEqual(result["movement"]["amount"],money(D(-140)))
+
     def test_wb_existing_commission_not_subtracted_again(self):
         a,b = ("2026-11-02","2026-11-08"),("2026-11-09","2026-11-15")
         input_files = [wb_week("77101","910701",*a,1000,100),wb_week("77102","910701",*b,840,120),
