@@ -6,6 +6,7 @@ import { useParams } from 'next/navigation'
 import { api, type ImportConfirmResponse, type ImportPreviewResponse, type StoreRef } from '@/lib/api'
 import { LedgerShell, LedgerFigure } from '@/components/stores/LedgerShell'
 import { CsvDropzone } from '@/components/stores/CsvDropzone'
+import NativeFinancePreview from '@/components/stores/NativeFinancePreview'
 import { marketplaceLabel } from '@/components/stores/CabinetGroup'
 import { IMPORT_TYPE_LABEL } from '@/components/stores/StoreImportsTable'
 
@@ -175,6 +176,8 @@ export default function StoreImportPage() {
         <b className="l-serif" style={{ fontSize: 18, fontWeight: 400 }}>{store?.label}</b>
         <span className="l-dim">· {marketplaceLabel(mp)}</span>
       </div>
+
+      <NativeFinancePreview key={storeId} storeId={storeId} />
 
       {/* ── Step 1–2: type hint + file ─────────────────────────────────────── */}
       {(stage === 'pick' || stage === 'uploading') && (

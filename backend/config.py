@@ -20,6 +20,7 @@ _MIN_SECRET_LEN = 32
 class Settings(BaseSettings):
     # ── App ──────────────────────────────────────────────────────────────────
     app_env: str = "development"
+    native_finance_preview_enabled: bool = False
 
     @field_validator("app_env", mode="after")
     @classmethod
