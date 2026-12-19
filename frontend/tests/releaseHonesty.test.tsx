@@ -64,6 +64,7 @@ describe('release blocker 3 — the first import must be the financial report', 
 
   beforeEach(() => {
     vi.restoreAllMocks()
+    vi.spyOn(api.nativeFinancePreview, 'availability').mockResolvedValue({ enabled: false, needsBinding: false })
     localStorage.setItem('token', 'test-token')
     vi.spyOn(api.marketplaceStores, 'imports').mockResolvedValue(importsPage)
   })
