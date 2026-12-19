@@ -1,4 +1,5 @@
 import { clearSession } from '@/lib/session'
+import type { NativeFinancePreview } from '@/lib/native-finance/types'
 
 const API = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:8000'
 
@@ -63,11 +64,17 @@ function _sleep(ms: number): Promise<void> {
 // failures are retry-eligible.
 class HttpError extends Error {
   status: number
-  constructor(message: string, status: number) {
+  documentReview?: NativeFinancePreview['documentReview']
+  constructor(message: string, status: number, documentReview?: NativeFinancePreview['documentReview']) {
     super(message)
     this.name = 'HttpError'
     this.status = status
+    this.documentReview = documentReview
   }
+}
+
+export function nativeIntakeDocumentReview(error:unknown){
+  return error instanceof HttpError?error.documentReview:undefined
 }
 
 // ── Headers ───────────────────────────────────────────────────────────────────
@@ -183,7 +190,7 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
 
 // ── reqForm: multipart with timeout, no automatic mutation retries ────────────
 
-async function reqForm<T>(path: string, body: FormData): Promise<T> {
+async function reqForm<T>(path: string, body: FormData, intakeDiagnostics=false): Promise<T> {
   const url = `${API}${path}`
   // SECURITY-2B-2 — no Authorization header; the HttpOnly session cookie authenticates via credentials.
   const h: Record<string, string> = {}
@@ -198,7 +205,10 @@ async function reqForm<T>(path: string, body: FormData): Promise<T> {
 
     if (!res.ok) {
       _handle401(path, res.status)
-      throw new HttpError(await _parseError(res), res.status)
+      const parsed=intakeDiagnostics&&res.status===422?await res.clone().json().catch(()=>null):null
+      const review=parsed?.documentReview
+      throw new HttpError(await _parseError(res), res.status,
+        typeof review?.calculation==='string'&&Array.isArray(review.documents)?review:undefined)
     }
 
     return res.json() as Promise<T>
@@ -1806,6 +1816,17 @@ export const api = {
     // (API vs CSV), completeness, and an API-vs-CSV revenue conflict with both candidate values.
     financeSummary: (storeId: string) =>
       req<StoreFinanceSummaryOut>(`/api/marketplace-stores/${storeId}/finance-summary`),
+  },
+
+  nativeFinancePreview: {
+    availability: (storeId: string) => req<{enabled:boolean; needsBinding:boolean; bindingHint?:string; intakeRequired?:boolean}>(
+      `/api/native-finance/stores/${encodeURIComponent(storeId)}/preview`, {cache:'no-store'}),
+    analyze: (storeId: string, files: readonly File[], periods?:string) => {
+      const body = new FormData()
+      for (const file of files) body.append('files', file)
+      const query=periods?`?periods=${encodeURIComponent(periods)}`:''
+      return reqForm<NativeFinancePreview>(`/api/native-finance/stores/${encodeURIComponent(storeId)}/preview${query}`, body,Boolean(periods))
+    },
   },
 
   csvImport: {

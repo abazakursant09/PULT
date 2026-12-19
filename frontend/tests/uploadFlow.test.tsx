@@ -56,6 +56,7 @@ function pickFile(input: HTMLElement) {
 describe('CSV upload flow (the only way data enters PULT)', () => {
   beforeEach(() => {
     vi.restoreAllMocks()
+    vi.spyOn(api.nativeFinancePreview, 'availability').mockResolvedValue({ enabled: false, needsBinding: false })
     localStorage.setItem('token', 'test-token')
     // The page asks for the store (header) and for import history (finance-first gate) on mount.
     // Both are stubbed so no test can reach the network.

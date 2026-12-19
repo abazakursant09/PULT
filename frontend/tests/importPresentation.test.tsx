@@ -65,6 +65,7 @@ function importsPage(over: Record<string, unknown> = {}) {
 describe('stages render the ledger', () => {
   beforeEach(() => {
     vi.restoreAllMocks()
+    vi.spyOn(api.nativeFinancePreview, 'availability').mockResolvedValue({ enabled: false, needsBinding: false })
     vi.spyOn(api.csvImport, 'history').mockResolvedValue([] as never)
     vi.spyOn(api.marketplaceStores, 'imports').mockResolvedValue(importsPage())
   })

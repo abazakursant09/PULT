@@ -38,6 +38,7 @@ async function reachPreview(user: ReturnType<typeof userEvent.setup>, container:
 describe('store-scoped CSV flow', () => {
   beforeEach(() => {
     vi.restoreAllMocks()
+    vi.spyOn(api.nativeFinancePreview, 'availability').mockResolvedValue({ enabled: false, needsBinding: false })
     vi.spyOn(api.marketplaceStores, 'imports').mockResolvedValue(importsPage)
     // a confirmed finance import already exists, so all four types are open
     vi.spyOn(api.csvImport, 'history').mockResolvedValue([
