@@ -11,6 +11,14 @@ NS = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
 REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 
 
+def _column_name(position):
+    letters = ""
+    while position:
+        position, last = divmod(position - 1, 26)
+        letters = chr(65 + last) + letters
+    return letters
+
+
 def _book(*sheets, xml_prefix=""):
     """Write independent minimal OOXML fixtures; maps and totals are not copied from parser code."""
     data = BytesIO()
@@ -31,7 +39,7 @@ def _book(*sheets, xml_prefix=""):
             for n, row in enumerate(rows, 1):
                 bits.append(f'<row r="{n}">')
                 for j, v in enumerate(row):
-                    ref = f"{chr(65 + j)}{n}"
+                    ref = f"{_column_name(j + 1)}{n}"
                     if v is None:
                         continue
                     if isinstance(v, tuple):

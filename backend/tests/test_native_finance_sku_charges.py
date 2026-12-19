@@ -9,12 +9,14 @@ def expense_for(result, kind):
     return next(row for row in result["movement"]["charges"]["components"] if row["category"] == kind)
 
 
-def ozon_accruals(month, end, rows, shop="7100", *, filtered=False, wrong_total=False):
+def ozon_accruals(month, end, rows, shop="7100", *, filtered=False, wrong_total=False,
+                 amount_header="Сумма итого, руб.", period_caption=None):
     return book([
-        [f"Отчёт по начислениям за период с 01.{month}.2026 по {end}.{month}.2026"],
+        [period_caption if period_caption is not None
+         else f"Отчёт по начислениям за период с 01.{month}.2026 по {end}.{month}.2026"],
         ["ID магазина", shop],
         *([["Фильтр: логистика"]] if filtered else []),
-        ["ID начисления","Дата начисления","Группа услуг","Тип начисления","Сумма итого, руб.","SKU",
+        ["ID начисления","Дата начисления","Группа услуг","Тип начисления",amount_header,"SKU",
          "Номер отправления","ID кампании"],
         *[[event,f"2026-{month}-25",group,kind,value,sku,posting,campaign]
           for event,group,kind,value,sku,posting,campaign in rows],
@@ -106,6 +108,26 @@ class Charges(unittest.TestCase):
                 self.assertIsNone(charge["after"])
                 self.assertEqual(charge["before"]["amount"],money(D(100)))
                 self.assertEqual(result["movement"]["amount"],money(D(-140)))
+
+    def test_ozon_unsupported_column_only_blocks_a_compatible_month(self):
+        line = ("1", "Вознаграждение Ozon", "Комиссия", -100, 86205, "SYNTH-9061", None)
+        reports = [*ozon_pair(), ozon_accruals("09", "30", [line]), ozon_accruals("10", "31", [line])]
+        value = money(D(100))
+        invalid = "Неподдерживаемая колонка суммы"
+        for month, end, caption, expected in (
+            ("11", "30", None, [value, value]),
+            ("10", "31", None, [value, None]),
+            ("11", "30", "Отчёт по начислениям", [None, None]),
+        ):
+            malformed = ozon_accruals(month, end, [line], amount_header=invalid, period_caption=caption)
+            for first in (False, True):
+                with self.subTest(month=month, caption=caption, first=first):
+                    books = [malformed, *reports] if first else [*reports, malformed]
+                    result = run("ozon", books)
+                    charge = expense_for(result, "Комиссия")
+                    self.assertEqual([charge[key]["amount"] if charge[key] else None
+                                      for key in ("before", "after")], expected)
+                    self.assertEqual(result["movement"]["amount"], money(D(-140)))
 
     def test_wb_existing_commission_not_subtracted_again(self):
         a,b = ("2026-11-02","2026-11-08"),("2026-11-09","2026-11-15")

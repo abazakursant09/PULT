@@ -23,10 +23,36 @@ class _View:
     items: dict[str, _Pair]
 
 
-def _read(book: bytes) -> tuple[Sheet, Reconciliation, str, str] | None:
+def _projection_conflict(period: str, forms) -> dict | None:
+    """Compare shared SKUs of two admitted forms and cite the strongest difference."""
+    monthly, _, monthly_rows = forms[_MONTHLY]
+    orders, _, order_rows = forms[_ORDER]
+    left, right = monthly.items, orders.items
+    differences = [sku for sku in left.keys() & right.keys() if left[sku] != right[sku]]
+    if not differences:
+        return None
+    first = min(differences, key=lambda sku: (-sum(abs(a-b) for a,b in zip(left[sku], right[sku], strict=True)), sku))
+    refs = []
+    for form, by_sku in ((_MONTHLY, monthly_rows), (_ORDER, order_rows)):
+        product = by_sku.get(first)
+        locators = []
+        for index, (part, column) in enumerate((("Продажи", "Реализовано"), ("Возвраты", "Возвращено клиентом"))):
+            if left[first][index] == right[first][index]:
+                continue
+            locator = product.sources.get(part) if product is not None else None
+            locators.append(f"«{column}»" + (f": {locator}" if locator else ""))
+        refs.append(f"Ozon · {period} · {_SOURCE[form]} · " + "; ".join(locators))
+    return {
+        "period": period,
+        "action": "Начните с указанных строк: отдельно сверьте продажи и возвраты по одному товару в обеих формах Ozon.",
+        "refs": refs,
+    }
+
+
+def _read(book: bytes, *, sheets=None) -> tuple[Sheet, Reconciliation, str, str] | None:
     matches = []
     amount_headers = {norm(ozon._SALES), norm(ozon._RETURNS)}
-    for sheet in read_xlsx(book):
+    for sheet in read_xlsx(book) if sheets is None else sheets:
         report = ozon.reconcile(sheet)
         if report is not None:
             matches.append((sheet, report))

@@ -36,6 +36,8 @@ class ControlMismatch(ReportError):
 class Sheet:
     rows: tuple[tuple[int, Row], ...]
     date_epoch: Literal[1900, 1904] | None = None
+    # Populated in memory by the reviewed local intake only. Never read from OOXML.
+    reviewed_shop: str | None = None
 
     def source_date(self, value: Cell) -> str | None:
         """Return the date from a caller-identified date column, never infer from text."""
