@@ -69,7 +69,13 @@ def _read(sheet, period, store, shop_id, order_sheet, products):
         return None
     # The amount parser treats unfamiliar preamble labels as possible filters.
     # Consume only the exact independently attested shop row; retain other metadata and all line numbers.
-    report = ozon.reconcile_accruals(replace(sheet, rows=tuple((n,row) for n,row in sheet.rows if n not in metadata)))
+    preamble = tuple((n, row) for n, row in sheet.rows[:head] if n not in metadata)
+    _, bounds = ozon._coverage(preamble, monthly=False)
+    # A bad table can raise before reconciliation returns its scope. Ignore
+    # only a declared period entirely outside the month being reconciled.
+    if bounds is not None and (bounds[1].isoformat()[:7] < period or bounds[0].isoformat()[:7] > period):
+        return None
+    report = ozon.reconcile_accruals(replace(sheet, rows=(*preamble, *sheet.rows[head:])))
     if report is None or report.scope != period or report.reported_total is None:
         return None
     if report.reported_total != report.total:
