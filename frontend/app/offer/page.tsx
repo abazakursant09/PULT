@@ -1,9 +1,13 @@
 import Link from 'next/link'
 import { FileText } from 'lucide-react'
+import { FLAGS } from '@/lib/featureFlags'
 
-export const metadata = {
+export const metadata = FLAGS.billing ? {
   title: 'Публичная оферта — Бизнес-Пульт',
   description: 'Публичная оферта на оказание услуг сервиса Бизнес-Пульт',
+} : {
+  title: 'Бесплатный тест — Бизнес-Пульт',
+  description: 'Платные тарифы недоступны в бесплатном тесте Бизнес-Пульта',
 }
 
 const SECTIONS = [
@@ -140,6 +144,20 @@ const FOOTER_LINKS: [string, string][] = [
 ]
 
 export default function OfferPage() {
+  if (!FLAGS.billing) {
+    return (
+      <main style={{ maxWidth: 720, margin: '0 auto', padding: '48px 24px' }}>
+        <h1>Платные тарифы пока недоступны</h1>
+        <p>Пульт работает в режиме бесплатного теста. Оплата и подписка в него не входят.</p>
+        <p>Платная оферта не применяется к бесплатному тесту.</p>
+        <nav aria-label="Документы бесплатного теста">
+          <Link href="/agreement">Пользовательское соглашение</Link>
+          {' · '}
+          <Link href="/privacy">Политика конфиденциальности</Link>
+        </nav>
+      </main>
+    )
+  }
   return (
     <div style={{ background: S.bg, minHeight: '100vh', fontFamily: 'Inter, -apple-system, BlinkMacSystemFont, sans-serif', color: S.text }}>
 
