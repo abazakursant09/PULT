@@ -64,7 +64,7 @@ export function financePreviewCsv(result: NativeFinancePreview) {
     first.confirmed ? 'Это наблюдение, не расчёт убытка.' : 'Сумма не подтверждена.',
     first.refs.join('\n'),first.action,first.measure,'Рекомендация — не отдельный расход',priorityStatusText[first.status]])
   for (const section of previewSections(result)) {
-    table.push([section.title,section.period ?? '', 'Основание', '', '', '', '', '', '', section.note ?? '', '', '', '', '', ''])
+    table.push([section.title,section.period ?? '', 'Основание', '', '', '', '', '', '', section.note ?? '', '', section.action ?? '', '', '', ''])
     for (const row of section.lines) table.push([section.title,section.period ?? '',row.label,
       row.amount,row.seller ?? '',row.market ?? '',row.before ?? '',row.after ?? '',row.delta ?? '',row.detail,row.refs.join('\n'),'','',row.role ?? '', ''])
   }

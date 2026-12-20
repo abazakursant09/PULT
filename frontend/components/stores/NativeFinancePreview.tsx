@@ -170,6 +170,7 @@ export default function NativeFinancePreview({storeId}: {storeId:string}) {
           <h3 className="l-serif">{section.title}</h3>
           {section.period&&<p className="l-caps l-muted">{section.period}</p>}
           {section.note&&<p className="l-dim">{section.note}</p>}
+          {section.action&&<p><b>Что проверить первым:</b> {section.action}</p>}
           {section.lines.map((line,i)=><div key={line.label+':'+i}>
             <p><b>{line.label}</b>{line.amount ? ': '+line.amount : ''}. {line.role ? `${line.role}. ` : ''}{line.detail}</p>
             {!!line.refs.length&&<details><summary>Строки XLSX</summary><ul>

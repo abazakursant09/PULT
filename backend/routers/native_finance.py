@@ -12,7 +12,7 @@ from tasks.native_finance.report_preview import (
     MAX_BYTES, MAX_FILES, MAX_TOTAL_BYTES, BindingError, build_report_preview, is_canonical_store_id,
 )
 from tasks.native_finance.xlsx import ReportError
-from tasks.native_finance.native_intake import IntakePeriodError, IntakeReviewError
+from tasks.native_finance.native_intake import IntakePeriodError, IntakeReviewError, ReviewedRegistryUnavailable
 from tasks.native_finance.provenance import ProvenanceError
 
 _LIMIT = _SlidingWindow()
@@ -104,6 +104,9 @@ def build_preview_router(*, get_db, get_current_user, owned_active_store,
                                                  ranges[0] if len(ranges)==1 else None)
             else:
                 result = await run_in_threadpool(preview_builder, market, external_id, raw_books)
+        except ReviewedRegistryUnavailable:
+            return _binding_refusal(503, "reviewed_registry_unavailable",
+                                    "Подтверждения выгрузок временно недоступны. Суммы не рассчитаны.")
         except IntakeReviewError as exc:
             if isinstance(exc.cause,BindingError):
                 detail=_report_binding_detail(exc.cause,market,True)
