@@ -146,8 +146,8 @@ function ProfileTab() {
               calls no API — nobody ever received it. This is the address the offer, the terms
               and the privacy policy already give as the way to reach PULT. */}
           Для изменения имени или email напишите на{' '}
-          <a href="mailto:hello@biznes-pult.ru" style={{ color: 'var(--violet-text)', textDecoration: 'none' }}>
-            hello@biznes-pult.ru
+          <a href="mailto:support@pult-os.ru" style={{ color: 'var(--violet-text)', textDecoration: 'none' }}>
+            support@pult-os.ru
           </a>.
         </p>
         <div className="mt-5">

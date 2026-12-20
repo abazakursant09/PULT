@@ -86,7 +86,7 @@ describe('the support action reaches a human', () => {
     const src = code(...ACCOUNT)
 
     expect(src).not.toMatch(/["']\/support["']/)
-    expect(src).toMatch(/mailto:hello@biznes-pult\.ru/)
+    expect(src).toContain('href="mailto:support@pult-os.ru"')
   })
 })
 
