@@ -103,12 +103,12 @@ def _projection(sheet, sheet_number, matched, report, period):
     return _out("Сверьте указанные компоненты в недельной детализации WB.", out)
 
 
-def wb_promo_funding(books) -> dict:
+def wb_promo_funding(books, *, read_book=read_xlsx) -> dict:
     """Project the latest supplied main-report period; no fallback to older proof."""
     try:
         books = tuple(dict.fromkeys(books))
-        summaries = [book for book in books if _looks_weekly(book)]
-        controls = _statements(summaries)
+        summaries = [book for book in books if _looks_weekly(book, read_book=read_book)]
+        controls = _statements(summaries, read_book=read_book)
         main = {doc: control for doc, control in controls.items() if control[2] == "Основной"}
         if not main:
             return _out(_UPLOAD)
@@ -128,7 +128,7 @@ def wb_promo_funding(books) -> dict:
         rub = False
         matches = []
         for book in books:
-            for sheet_number, sheet in enumerate(read_xlsx(book), 1):
+            for sheet_number, sheet in enumerate(read_book(book), 1):
                 if book in summaries:
                     lines = wb_weekly.statement_lines(sheet)
                     if lines:

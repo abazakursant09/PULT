@@ -42,11 +42,11 @@ def _zero(value):
         return False  # Unknown text / blank is not a proven zero.
 
 
-def _documents(books):
+def _documents(books, *, read_book=read_xlsx):
     docs = {}
     for book_index, raw in enumerate(dict.fromkeys(books)):  # Identical uploaded copies count once.
         found = False
-        for sheet_index, sheet in enumerate(read_xlsx(raw)):
+        for sheet_index, sheet in enumerate(read_book(raw)):
             if not sheet.rows:
                 continue
             if wb.reconcile_summary(sheet) is None or not (lines := wb_weekly.statement_lines(sheet)):

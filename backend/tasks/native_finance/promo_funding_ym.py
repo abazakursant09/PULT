@@ -75,8 +75,8 @@ def _payment_rows(sheet, hit, period, sheet_no):
     return rows, subtotal
 
 
-def ym_promo_funding(books):
-    """Project cash evidence from original XLSX bytes; never estimate a promo split."""
+def ym_promo_funding(books, *, read_book=read_xlsx):
+    """Project cash evidence from validated workbook views; never estimate a promo split."""
     by_period = defaultdict(list)
     unresolved = False
     seen = set()
@@ -86,7 +86,7 @@ def ym_promo_funding(books):
             continue
         seen.add(raw)
         try:
-            sheets = read_xlsx(raw)
+            sheets = read_book(raw)
             details = [(number, sheet, hit) for number, sheet in enumerate(sheets, 1)
                        if (hit := single_header(sheet, _REQUIRED)) is not None]
             if not details:

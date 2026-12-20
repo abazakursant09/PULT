@@ -1,6 +1,7 @@
 import asyncio
 import logging
 from contextlib import asynccontextmanager
+from functools import partial
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.base import BaseHTTPMiddleware
@@ -24,7 +25,7 @@ from dependencies import get_current_user
 from routers import auth, products, reviews, pricing, monitor, finance, legal, startup, assistant, mfa, notifications, success_stories, telegram_settings, supplier_verification, suppliers_catalog, logistics, deals, supplier_reviews, promo, referrals, marking, ideas, payments, ai_image_service, csv_import, seo_projects, action_engine, rebuild_tracker, seo_intelligence, creative, connections, marketplace_accounts, store_catalog, source_policy, execution, automation, advertising, seo_execution, product_graph, decisions, analytics, learning, seo, advertising_engine, review_engine, growth_engine, legal_engine, decision_outcome, decision_feed, decision_apply, promotion_activation, today, presentation
 from routers import internal_recovery  # SECURITY-2D-1C-C3A — read-only operator recovery API
 from routers import data_export, native_finance
-from tasks.native_finance.native_intake import build_intake_document_preview
+from tasks.native_finance.native_intake import build_configured_intake_preview
 from routers.ai_image_service import queue_worker as ai_queue_worker
 from tasks.health_monitor import run_health_monitor
 from tasks.seed_catalog import seed_catalog
@@ -174,7 +175,8 @@ app.include_router(payments.router,              prefix="/api",         tags=["p
 app.include_router(ai_image_service.router,      prefix="/api",         tags=["ai-image"])
 app.include_router(csv_import.router,            prefix="/api",         tags=["import"])
 app.include_router(native_finance.build_preview_router(
-    get_db=get_db, get_current_user=get_current_user, owned_active_store=csv_import._owned_active_store, intake_builder=build_intake_document_preview,
+    get_db=get_db, get_current_user=get_current_user, owned_active_store=csv_import._owned_active_store,
+    intake_builder=partial(build_configured_intake_preview, reviewed_path=settings.native_finance_reviewed_exports_path),
 ), prefix="/api", tags=["native-finance-preview"])
 app.include_router(data_export.router,           prefix="/api",         tags=["data-export"])
 app.include_router(seo_projects.router,          prefix="/api",         tags=["seo-projects"])

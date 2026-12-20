@@ -1,6 +1,7 @@
 """Strict, read-only admission of original-format XLSX to the local finance preview."""
 from datetime import date
 from decimal import Decimal
+from pathlib import Path
 import re
 
 from . import explain_ozon, ozon, period, wb, yandex
@@ -10,7 +11,7 @@ from .report_preview import (
     _observe_wb, _ozon_shop_evidence, _ym_missing_shop, build_report_preview, is_canonical_store_id,
 )
 from .xlsx import ReportError, read_xlsx
-from .provenance import ProvenanceError
+from .provenance import ProvenanceError, ReviewedExports
 from .provenance_views import reviewed_views
 
 
@@ -290,3 +291,22 @@ def build_intake_document_preview(market,store,raw_books,selected,*,register=Non
             raise
         raise IntakeReviewError(exc,_document_review(market,store,raw_books,expected,register,False)) from None
     return {**result,"documentReview":_document_review(market,store,raw_books,expected,register,True)}
+
+
+class ReviewedRegistryUnavailable(RuntimeError):
+    """The configured authority could not be read; never downgrade to no registry."""
+
+
+def build_configured_intake_preview(market, store, raw_books, selected, *, reviewed_path):
+    register = None
+    if reviewed_path is not None:
+        path = Path(reviewed_path)
+        try:
+            if not path.is_absolute() or not path.is_file():
+                raise ValueError("An absolute registry file is required")
+            # One snapshot per calculation. An operator can atomically replace it
+            # or remove a receipt without restarting the application.
+            register = ReviewedExports.from_local_file(path)
+        except (OSError, ValueError, RecursionError):
+            raise ReviewedRegistryUnavailable() from None
+    return build_intake_document_preview(market, store, raw_books, selected, register=register)

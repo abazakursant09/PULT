@@ -13,10 +13,10 @@ from .xlsx import ReportError, read_xlsx
 
 _GOODS = (wb._TYPE, wb._REASON, wb._GOODS, wb._SKU)
 
-def _looks_weekly(raw):
+def _looks_weekly(raw, *, read_book=read_xlsx):
     # Select originals by header, not filename. Also send incomplete but identifiable
     # WB headers to the strict parser; do not silently discard a conflicting book.
-    for sheet in read_xlsx(raw):
+    for sheet in read_book(raw):
         for _, row in sheet.rows[:40]:
             labels = {norm(v) for v in row.values()}
             numbered = bool(labels & wb._REPORT_LABELS)
@@ -249,11 +249,11 @@ def _body(sheet, head):
 def _period(start, end):
     return f"{start:%d.%m.%Y}–{end:%d.%m.%Y}"
 
-def _statements(summaries):
-    explain_wb._documents(summaries)
+def _statements(summaries, *, read_book=read_xlsx):
+    explain_wb._documents(summaries, read_book=read_book)
     statements = {}
     for book in summaries:
-        for sheet in read_xlsx(book):
+        for sheet in read_book(book):
             lines = wb_weekly.statement_lines(sheet)
             if not lines:
                 continue

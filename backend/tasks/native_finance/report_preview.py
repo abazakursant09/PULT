@@ -139,7 +139,7 @@ def _ym_missing_shop(sheets):
 
 
 def _wb_result(books, store):
-    weekly = [raw for raw in books if _looks_weekly(raw)]
+    weekly = [raw for raw in books if _looks_weekly(raw, read_book=books.__getitem__)]
     binding = _Binding(store)
     for raw, sheets in books.items():
         recognized = False
@@ -152,7 +152,7 @@ def _wb_result(books, store):
         if not recognized:
             raise ReportError(_UNKNOWN)
     binding.require_match()
-    explain_wb._documents(weekly)
+    explain_wb._documents(weekly, read_book=books.__getitem__)
     controls, keys, details = defaultdict(dict), set(), []
     for raw, sheets in books.items():
         file_recognized = False
@@ -183,7 +183,7 @@ def _wb_result(books, store):
             raise ReportError(_UNKNOWN)
     recent = {key: controls[key] for key in sorted(controls)[-2:]}
     delivery = delivery_controls(books, weekly, recent, locations=True)
-    return wb_logistics_growth(recent, delivery), wb_ads_review(recent, details), wb_promo_funding(books)
+    return wb_logistics_growth(recent, delivery), wb_ads_review(recent, details), wb_promo_funding(books, read_book=books.__getitem__)
 
 
 def _ozon_result(books, store):
@@ -254,11 +254,11 @@ def _ym_result(books, store):
                   "магазина за закрытый календарный месяц без фильтров.")
         note = "Загружен отчёт «По стоимости услуг» без подтверждённого полного месяца. " + action
         withheld = dict(period=None, note=note, emptyAction=action, rows=[])
-        return withheld, withheld.copy(), ym_promo_funding(books)
+        return withheld, withheld.copy(), ym_promo_funding(books, read_book=books.__getitem__)
     period = max((report.scope for report, _ in services), default=None)
     return (ym_logistics_growth(services, period=period, store_id=store),
             ym_ads_review(services, period=period, store_id=store),
-            ym_promo_funding(books))
+            ym_promo_funding(books, read_book=books.__getitem__))
 
 
 _PROJECT = {"wildberries": _wb_result, "ozon": _ozon_result, "yandex": _ym_result}
