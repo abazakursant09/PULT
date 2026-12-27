@@ -1,3 +1,20 @@
+.ledger .l-owner { margin: 24px 0; background:var(--surface); color:var(--text); border-top:2px solid var(--text); padding:clamp(16px,3vw,34px); font-size:16px; line-height:1.5; overflow-wrap:anywhere; }
+.ledger .l-owner p {margin:5px 0 10px}
+.ledger .l-owner .l-dim,.ledger .l-owner .l-muted {color:var(--text-2)}
+.ledger .l-owner h3 {font-size:clamp(25px,3vw,36px);line-height:1.18;margin:6px 0 18px}
+.ledger .l-owner h4 {font-size:18px;margin:20px 0 4px}
+.ledger .l-owner-tools,.ledger .l-owner-values {display:flex;flex-wrap:wrap;gap:12px 24px;margin-top:18px}
+.ledger .l-owner-values {border-block:1px solid var(--line);padding:16px 0}
+.ledger .l-owner-values>div {flex:1 1 124px}
+.ledger .l-owner-values b {font-size:21px}
+.ledger .l-owner-values>div:last-child {color:var(--violet-text)}
+.ledger .l-owner-row {display:grid;grid-template-columns:1fr minmax(155px,24%);gap:0 20px;border-top:1px solid var(--line);padding:15px 0}
+.ledger .l-owner-row>div:nth-child(2) {text-align:right}
+.ledger .l-owner details {grid-column:1/-1;font-size:14px}
+.ledger .l-owner summary {cursor:pointer;color:var(--violet-text)}
+@media(max-width:640px){.ledger .l-owner-row{display:block}.ledger .l-owner-row>div:nth-child(2){text-align:left}}
+@media print{.ledger .l-owner-tools{display:none}.ledger .l-owner-row{break-inside:avoid}}
+
 /* Executive Ledger — the visual language of the store screens (PULT-LAUNCH-1.4.5C).
  *
  * Scoped on purpose. Every token below is a REDEFINITION of a variable the shared UI components

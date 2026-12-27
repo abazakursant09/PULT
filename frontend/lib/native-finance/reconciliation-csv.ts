@@ -1,4 +1,6 @@
 import {adReviewView} from './ad-review'
+import {ownerReview} from './owner-review'
+import {supplySections} from './owner-plan'
 import {logisticsGrowthView} from './logistics-growth'
 import {promoFundingView} from './promo-funding'
 import {financePreviewPriority} from './priority'
@@ -20,6 +22,8 @@ export function previewSections(result: NativeFinancePreview): PreviewSection[] 
   const ads = adReviewView(result.adReview)
   const promo = promoFundingView(result.promoFunding)
   return [
+    ...ownerReview(result),
+    ...supplySections(result),
     {key:'logistics', title:'Почему изменилась логистика', note:delivery?.note, period:delivery?.period,
       action:delivery?.action ?? delivery?.emptyAction,
       lines:[...(delivery?.total ? [delivery.total] : []), ...(delivery?.rows ?? [])].map<PreviewLine>(row=>({

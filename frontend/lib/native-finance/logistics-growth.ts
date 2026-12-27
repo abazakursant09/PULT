@@ -16,12 +16,13 @@ function read(line:LogisticsLine){
   if(before===null||after===null||!line.label||!line.refs.some(ref=>ref.trim())) return null
   const change=after-before, a=count(line.countBefore),b=count(line.countAfter)
   const split=a!==null&&b!==null&&line.unit?.trim()&&before>=zero&&after>=zero
-    ? {volume:round((b-a)*before,a),beforeMean:round(before,a),afterMean:round(after,b)}:null
+    ? {baseline:round(b*before,a),beforeMean:round(before,a),afterMean:round(after,b)}:null
+  const volume=split ? split.baseline-before : zero
   return {...line,beforeCents:before,afterCents:after,change,delta:formatDriverMoney(change,true),
-    detail:split?{volume:formatDriverMoney(split.volume,true),
-      average:formatDriverMoney(change-split.volume,true),
+    detail:split?{baseline:formatDriverMoney(split.baseline),volume:formatDriverMoney(volume,true),
+      average:formatDriverMoney(after-split.baseline,true),
       beforeMean:formatDriverMoney(split.beforeMean),afterMean:formatDriverMoney(split.afterMean),
-      lead:change>zero?(split.volume>=change-split.volume?'count':'average'):null}:null}
+      lead:change>zero?(volume>=after-split.baseline?'count':'average'):null}:null}
 }
 
 export function logisticsGrowthView(input:LogisticsGrowth|undefined){

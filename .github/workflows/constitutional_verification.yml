@@ -50,6 +50,21 @@ jobs:
       - name: Constitutional gate (verify_full_constitution)
         run: python -m constitutional_enforcement.constitution_gate
 
+      - name: Set up Node for synthetic XLSX checks
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+
+      - name: Check owner review, XLSX to CSV and replacement in the cabinet
+        working-directory: frontend
+        env:
+          APP_ENV: test
+        run: |
+          npm ci
+          node --experimental-strip-types scripts/check-owner-review.mjs
+          node --experimental-strip-types scripts/verify-native-finance-reconciliation.mjs
+          node scripts/check-owner-component.cjs
+
   # PULT-LAUNCH-2.5E-1 — REAL PostgreSQL proof that the eco1a2b3c4d01 migration applies on top of the
   # full Alembic chain over NON-EMPTY observation tables (backfill, NOT NULL, no default) AND that the
   # change-only latest-of-series lookup uses ix_price_obs_series / ix_promo_obs_series (incl. the
