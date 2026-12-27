@@ -5,6 +5,8 @@ import {api,nativeIntakeDocumentReview} from '@/lib/api'
 import {financePreviewCsv, previewSections} from '@/lib/native-finance/reconciliation-csv'
 import {financePreviewPriority} from '@/lib/native-finance/priority'
 import {priorityStatusText} from '@/lib/native-finance/reconciliation-status'
+import {formatDriverMoney as rub} from '@/lib/native-finance/money'
+import {supplySections} from '@/lib/native-finance/owner-plan'
 import type {NativeFinancePreview as Preview,NativeIntakeDocumentReview} from '@/lib/native-finance/types'
 
 export default function NativeFinancePreview({storeId}: {storeId:string}) {
@@ -155,7 +157,8 @@ export default function NativeFinancePreview({storeId}: {storeId:string}) {
         {result.data.intake.reviewedFiles!==undefined&&<> По локальному подтверждению выгрузки: {result.data.intake.reviewedFiles}.</>}</p>}
       {!!files.length&&<button className="l-btn" type="button" onClick={clear}>Очистить предпросмотр</button>}
       {result&&<>
-        {first&&<aside aria-label="Первое действие" style={{margin:'1.2rem 0',padding:'0 0 0 1rem',borderLeft:'2px solid currentColor'}}>
+        <div data-owner="decision" className="l-owner">
+        {first&&<aside aria-label="Первое действие">
           <h3 className="l-serif">Начните с этого</h3>
           <p className="l-dim">{priorityStatusText[first.status]}{first.period ? ` · ${first.period}` : ''}</p>
           <p><b>{first.label}</b>{first.amount ? ` · ${first.amount}` : ''}</p>
@@ -165,8 +168,11 @@ export default function NativeFinancePreview({storeId}: {storeId:string}) {
             <ul>{first.refs.map((ref,index)=><li key={index}>{ref}</li>)}</ul>
           </details>}
         </aside>}
-        <button className="l-btn" type="button" onClick={download}>Скачать сверку CSV</button>
-        {previewSections(result.data).map(section=><article style={{margin:'1.2rem 0'}} key={section.key} aria-label={section.title}>
+        <div className="l-owner-tools"><button className="l-btn" type="button" onClick={download}>Скачать сверку CSV</button>
+        <button className="l-btn" type="button" onClick={()=>window.print()}>Печать страницы / PDF</button>
+        </div></div>
+        <SupplyLedger data={result.data}/>
+        {previewSections(result.data).filter(s=>!['owner-supply','owner-queue'].includes(s.key)).map(section=><article style={{margin:'1.2rem 0'}} key={section.key} aria-label={section.title}>
           <h3 className="l-serif">{section.title}</h3>
           {section.period&&<p className="l-caps l-muted">{section.period}</p>}
           {section.note&&<p className="l-dim">{section.note}</p>}
@@ -180,5 +186,34 @@ export default function NativeFinancePreview({storeId}: {storeId:string}) {
         </article>)}
       </>}
     </>}
+  </section>
+}
+
+function SupplyLedger({data}:{data:Preview}){
+  const plan=data.ownerPlan
+  const sections=supplySections(data)
+  const supply=sections.find(s=>s.key==='owner-supply')
+  const queue=sections.find(s=>s.key==='owner-queue')
+  if(!plan||'hold' in plan||!supply||!queue)return null
+  return <section data-owner="budget" className="l-owner">
+    <div className="l-caps l-muted">{(['wb','ozon','ym'] as const).filter(m=>plan.rows.some(r=>r.market===m))
+      .map(m=>({wb:'WB',ozon:'Ozon',ym:'Яндекс Маркет'})[m]).join(' · ')} / {plan.asOf.split('-').reverse().join('.')}</div>
+    <h3 className="l-serif">{supply.title}</h3>
+    <div className="l-owner-values">
+      {Object.entries({'Бюджет':plan.budget,'Вложить':BigInt(plan.budget)-BigInt(plan.free)-BigInt(plan.reserve),
+        'Резерв':plan.reserve,'Свободно':plan.free,'Вклад при продаже':plan.effect}).map(([label,value])=>
+        <div key={label}><div className="l-caps l-muted">{label}</div><b className="l-num">{rub(value)}</b></div>)}
+    </div>
+    <h4>Что проверить перед закупкой</h4>
+    <p>{queue.action}</p>
+    {supply.lines.map(line=>{
+      const risk=queue.lines.find(q=>q.label===line.label)
+      return <div className="l-owner-row" key={line.label}>
+        <div><b>{line.label}</b><p className="l-dim">{line.detail}</p></div>
+        <div><strong className="l-num">{line.amount}</strong><p>{risk?.amount}</p></div>
+        <details><summary>Основание решения</summary>{risk?.detail} {line.refs.join('; ')}</details>
+      </div>
+    })}
+    <p className="l-dim">Риск показан при повторении максимальной ошибки прогноза. Вклад рассчитан для полной продажи партии, это не фактическая прибыль.</p>
   </section>
 }

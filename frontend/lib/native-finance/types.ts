@@ -6,6 +6,7 @@ import type {ReturnBasis} from './return-basis'
 
 // The serializable preview subset. Private scenario drafts are not part of it.
 export type NativeFinancePreview = {
+  ownerPlan?: import('./owner-plan').OwnerPlan
   documentReview?: NativeIntakeDocumentReview
   intake?: {periods:string[];files:number;reviewedFiles?:number}
   logisticsGrowth?: LogisticsGrowth
