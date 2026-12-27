@@ -14,6 +14,7 @@ from tasks.native_finance.report_preview import (
 from tasks.native_finance.xlsx import ReportError
 from tasks.native_finance.native_intake import IntakePeriodError, IntakeReviewError, ReviewedRegistryUnavailable
 from tasks.native_finance.provenance import ProvenanceError
+from tasks.native_finance.owner_plan import attach_plan
 
 _LIMIT = _SlidingWindow()
 _REQUEST_LIMIT = MAX_TOTAL_BYTES + 128 * 1024
@@ -121,6 +122,10 @@ def build_preview_router(*, get_db, get_current_user, owned_active_store,
             return _binding_refusal(422, exc.reason, str(exc))
         except ReportError:
             raise HTTPException(422, "Комплект XLSX не подтверждён. Проверьте площадку, ID магазина и отчётный период.") from None
+        if intake_builder and settings.native_finance_supply_path:
+            await attach_plan(result, raw_books, store_id, market, external_id,
+                              settings.native_finance_supply_path, settings.native_finance_reviewed_exports_path,
+                              lambda key: owned_active_store(db, user, key))
         response.headers["Cache-Control"] = "no-store"
         return result
 
