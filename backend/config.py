@@ -23,6 +23,7 @@ class Settings(BaseSettings):
     native_finance_preview_enabled: bool = False
     # Optional operator-provisioned, read-only snapshot. Never set by an upload.
     native_finance_reviewed_exports_path: str | None = None
+    native_finance_supply_path: str | None = None  # optional, operator-only, never an upload
 
     @field_validator("app_env", mode="after")
     @classmethod

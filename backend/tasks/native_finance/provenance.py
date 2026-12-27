@@ -80,6 +80,25 @@ class ReviewedExports:
             rows.append(ReviewedExport(r["sha256"],r["market"],r["shop"],spans,r["export_ref"],r["review_ref"]))
         return cls(rows)
 
+    def covers(self, market, shop, periods, digests):
+        if not digests or len(set(digests)) != len(digests):
+            return False
+        # A receipt for one report cannot stand in for all other reports in
+        # the same window. Require the exact active set, even for peer shops.
+        windows = set(periods)
+        expected = {r.digest for r in self._by_digest.values()
+                    if (r.market, r.shop) == (market, shop)
+                    and windows.intersection(r.periods)}
+        if expected != set(digests):
+            return False
+        covered = set()
+        for digest in digests:
+            row = self._by_digest.get(digest)
+            if not row or (row.market,row.shop) != (market,shop):
+                return False
+            covered.update(row.periods)
+        return sorted(covered) == list(periods)
+
     def lookup(self, raw, market, shop):
         receipt = self._by_digest.get(sha256(raw).hexdigest())
         if receipt and (receipt.market,receipt.shop)!=(market,shop):
