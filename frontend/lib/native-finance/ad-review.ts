@@ -7,7 +7,7 @@ export type AdReviewRow={
   retained?:number;attribution?:string;cutoff?:string;previousRetained?:number;previousCutoff?:string
   paidBefore?:number;paidAfter?:number;paidUnit?:string
 }
-export type AdReview={period:string|null;note:string;emptyAction:string;rows:AdReviewRow[];conflict?:SourceConflict}
+export type AdReview={period:string|null;note:string;emptyAction:string;rows:AdReviewRow[];conflict?:SourceConflict;historical?:AdReview}
 const zero=BigInt(0),one=BigInt(1)
 function count(n:number|undefined){
   return typeof n==='number'&&Number.isSafeInteger(n)&&n>=0 ? BigInt(n):null

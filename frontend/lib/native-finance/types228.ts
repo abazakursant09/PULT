@@ -1,0 +1,9 @@
+export type Rate={supplier:string;article:string;unit:string;price:number;minimum:number;ref:string}
+export type Terms={minimum:number;freight:number;free:number|null;enabled:boolean}
+export type Offer={supplier:string;article:string;qty:number;defects:number;available:number;packing:number;confirmed:boolean}
+export type Need={product:string;unit:string;qty:number;parts:{market:string;store:string;sku:string;qty:number;net:number;target:number}[];offers:Offer[]}
+export type Input={budget:number;terms:Record<string,Terms>;rates:Rate[];needs:Need[]}
+export type Line=Rate & {product:string;qty:number;good:number;goods:number;packing:number}
+export type Option={lines:Line[];value:number;required:number;covered:number}
+export type Order={name:string;lines:Line[];goods:number;packing:number;shipping:number}
+export type Plan={orders:Order[];cost:number;gain:number}

@@ -11,7 +11,7 @@ const TIMEOUT_IMPORT  = 90_000
 
 function _timeout(path: string): number {
   if (path.includes('/ai/') || path.includes('/creative/') || path.includes('/assistant/')) return TIMEOUT_AI
-  if (path.includes('/import/')) return TIMEOUT_IMPORT
+  if (path.includes('/import/') || /^\/api\/native-finance\/stores\/[^/]+\/preview(?:\?|$)/.test(path)) return TIMEOUT_IMPORT
   return TIMEOUT_DEFAULT
 }
 
@@ -1819,12 +1819,24 @@ export const api = {
   },
 
   nativeFinancePreview: {
-    availability: (storeId: string) => req<{enabled:boolean; needsBinding:boolean; bindingHint?:string; intakeRequired?:boolean}>(
+    memory:<T>(storeId:string,body:unknown)=>req<T>(
+      `/api/native-finance/stores/${encodeURIComponent(storeId)}/preview/memory`,{method:'POST',body:JSON.stringify(body)}),
+    groups:(storeId:string,body:{version:number;names:Record<string,string>})=>req<typeof body>(
+      `/api/native-finance/stores/${encodeURIComponent(storeId)}/preview/groups`,{method:'POST',body:JSON.stringify(body)}),
+    profile:<T>(storeId:string,data:T|null)=>req<T>(`/api/native-finance/stores/${encodeURIComponent(storeId)}/preview/profile`,
+      {method:'POST',body:JSON.stringify(data),cache:'no-store'}),
+    goal:(storeId:string,body:{revision:string;area:string;target:number;mode:'start'|'cancel'})=>
+      req<{history:NonNullable<NativeFinancePreview['history']>}>(`/api/native-finance/stores/${encodeURIComponent(storeId)}/preview/decision`,
+        {method:'POST',body:JSON.stringify(body)}),
+    decision:(storeId:string,body:{revision:string;kind:string;cost:number;target:number;sku:string;observation:string})=>
+      req<{history:NonNullable<NativeFinancePreview['history']>}>(`/api/native-finance/stores/${encodeURIComponent(storeId)}/preview/decision`,
+        {method:'POST',body:JSON.stringify(body)}),
+    availability: (storeId: string) => req<{enabled:boolean; needsBinding:boolean; bindingHint?:string; intakeRequired?:boolean;history?:NativeFinancePreview['history'];historyUnavailable?:boolean}>(
       `/api/native-finance/stores/${encodeURIComponent(storeId)}/preview`, {cache:'no-store'}),
-    analyze: (storeId: string, files: readonly File[], periods?:string) => {
+    analyze: (storeId: string, files: readonly File[], periods?:string, saveSummary=false) => {
       const body = new FormData()
       for (const file of files) body.append('files', file)
-      const query=periods?`?periods=${encodeURIComponent(periods)}`:''
+      const query=periods?`?periods=${encodeURIComponent(periods)}${saveSummary?'&saveSummary=1':''}`:''
       return reqForm<NativeFinancePreview>(`/api/native-finance/stores/${encodeURIComponent(storeId)}/preview${query}`, body,Boolean(periods))
     },
   },
@@ -2873,6 +2885,7 @@ export interface PromotionRunResponse {
 export type FirstRunStateName = 'no_data' | 'analyzing' | 'ready' | 'insufficient' | 'failed'
 
 export interface FirstRunState {
+  xlsx?:import('./native-finance/types').PulseShop[]
   state:             FirstRunStateName
   analysis_error_count?: number
   finance_days:      number
