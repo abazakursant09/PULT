@@ -148,7 +148,7 @@ def sql_default(value):
 
 def test_single_actual_alembic_head_and_pinned_parent(migration):
     script = ScriptDirectory.from_config(config())
-    assert script.get_heads() == [REV]
+    assert script.get_heads() == ["fhi1a2b3c4d01"]
     assert script.get_revision(REV).down_revision == PARENT
     assert script.get_revision(PARENT).down_revision == "ymh1a2b3c4d01"
     assert (migration.revision, migration.down_revision) == (REV, PARENT)

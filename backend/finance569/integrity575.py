@@ -1,10 +1,8 @@
-"""Install insert-time hashes without rehashing previously protected rows."""
+"""Install insert-time hashes under the transaction lock already taken by init570."""
 
 SQL575 = """
 DO $install$
 BEGIN
-    PERFORM pg_advisory_xact_lock(570, 0);
-
     IF NOT EXISTS (
         SELECT 1 FROM pg_attribute
         WHERE attrelid = 'finance_history570'::regclass

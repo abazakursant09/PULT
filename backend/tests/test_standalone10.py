@@ -1,6 +1,6 @@
 from test_native_finance_sku_charges import ym_charge_fixture
 from test_native_finance_sku_fixtures import book
-from tasks.native_finance.xlsx import read_xlsx
+from tasks.native_finance.xlsx import ReportError, read_xlsx
 
 def market_books():
     books=ym_charge_fixture()
@@ -13,7 +13,7 @@ from test_selfservice import read,reports
 from test_delivery_watch import rounds
 from tasks.native_finance.summary_history import history
 from tasks.native_finance.owner_pulse import overview
-from tasks.native_finance.native_intake import IntakePeriodError
+from tasks.native_finance.native_intake import coverage
 import pytest
 
 
@@ -22,7 +22,7 @@ def test_source_combo():
     result=read('yandex',books)
     assert result['skuBasis']['rows'][0]['realization']=='−56,50 ₽'
     assert read('yandex',books[::-1]+[books[0]])['skuBasis']==result['skuBasis']
-    with pytest.raises(IntakePeriodError):
+    with pytest.raises(ReportError, match=r'^Финансовый заголовок не на ожидаемой строке\. Проверьте исходный XLSX\.$'):
         read('yandex',ym_charge_fixture())
     assert not read('yandex',reports('yandex')[0])['skuBasis']['rows']
 
@@ -41,8 +41,12 @@ def test_review_changes(tmp_path):
 
 def test_ozon_unallocated():
     view=read('ozon',reports('ozon')[0])
-    assert 'Нельзя распределить' in view['coverage'][0]
+    assert view['coverage'] == [
+        'Начисления со ссылкой на строки XLSX: 2 из 2 позиций «SKU за период». '
+        'Полнота всех расходов магазина за оба периода отдельно не подтверждена.'
+    ]
     assert not view['comparison'].get('bookedSku')
+    assert 'Нельзя распределить все видимые начисления по SKU' in coverage('ozon', dict(view, native81=[]))[0]
 
 from test_native_finance_sku_charges import ym_services
 from test_native_finance_sku_basis_ym import _pay,_event
