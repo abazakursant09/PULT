@@ -20,14 +20,15 @@ def linked(m='wildberries',store='7100',sku='321'):
     return entry
 
 
-def seed226(path,owner):
+def seed226(path,owner,*,wb_reports=None):
     shops=[]
     for m,fixture in MARKETS.items():
         store='910703' if m=='yandex' else '7100'
         identity=(owner,m,m,store)
         key=sha256(json.dumps(identity).encode()).hexdigest()
         shops.append((m,'Учебный магазин',m,store))
-        files=fixture()+[pricebook()]
+        reports=wb_reports if m=='wildberries' and wb_reports is not None else fixture()
+        files=reports+[pricebook()]
         v=read(m,files)
         history(str(path),identity,v,files)
         revision=overview(str(path),shops[-1:],owner)[0]['revision']
@@ -44,7 +45,10 @@ def seed226(path,owner):
 
 def test_purchase(tmp_path):
     path=tmp_path/'buyer.sqlite'
-    shops=seed226(path,'buyer')
+    # A regenerated XLSX can have a different ZIP timestamp and thus revision.
+    # Replace only the price list, keeping the confirmed report bytes intact.
+    reports=MARKETS['wildberries']()
+    shops=seed226(path,'buyer',wb_reports=reports)
     def plans():
         return {s['market']:s['purchase225'][0] for s in overview(str(path),shops,'buyer')}
     p=plans()
@@ -58,7 +62,7 @@ def test_purchase(tmp_path):
             sheet,=read_xlsx(b64decode(r['download']))
             assert any(cells.get(1)==r['article'] for _,cells in sheet.rows)
     assert not overview(str(path),shops,'other')
-    files=MARKETS['wildberries']()+[pricebook(103)]
+    files=reports+[pricebook(103)]
     history(str(path),('buyer','wildberries','wildberries','7100'),read('wildberries',files),files)
     assert plans()['wildberries']['allocation']['cost']==235000
 
