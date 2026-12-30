@@ -104,6 +104,70 @@ jobs:
       - name: Install dependencies
         run: pip install --require-hashes -r requirements-ci.lock
 
+      - name: Finance history checks and concurrent load (isolated PG16 service only)
+        env:
+          APP_ENV: test
+          FINANCE_PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          python -B -m pytest --noconftest -p no:cacheprovider -q -rA tests/test_check570.py \
+            --junitxml="$RUNNER_TEMP/finance570.xml"
+          python -B - <<'PY'
+          import asyncio, os, pathlib, re, secrets, subprocess, sys
+          from xml.etree import ElementTree
+          from sqlalchemy import text
+          from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+          if not __debug__ or os.environ.get('GITHUB_ACTIONS') != 'true' or os.environ.get('APP_ENV') != 'test':
+              raise RuntimeError('Finance checks require CI test mode and enabled assertions')
+          report = ElementTree.parse(pathlib.Path(os.environ['RUNNER_TEMP']) / 'finance570.xml')
+          if not report.findall('.//testcase') or report.findall('.//skipped'):
+              raise RuntimeError('Missing or skipped finance validation tests')
+          container = os.environ['FINANCE_PG_CONTAINER']
+          if not re.fullmatch('[a-f0-9]{64}', container):
+              raise RuntimeError('Missing PostgreSQL service container')
+          sys.path.insert(0, str(pathlib.Path('tests').resolve()))
+          from accept570 import verify570
+          from integrity575 import verify575
+          from multi571 import verify_multi
+          from load572 import verify_load
+
+          # Provision only inside this job's service. No application DSN or host admin connection.
+          name = 'finance573_' + secrets.token_hex(12)
+          password = secrets.token_hex(32)
+          sql = f"""
+          CREATE ROLE {name} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD '{password}';
+          CREATE DATABASE {name} OWNER {name};
+          SELECT oid FROM pg_database WHERE datname='{name}';
+          """
+          oid = int(subprocess.check_output([
+              'docker', 'exec', '-i', container, 'psql', '-XqAt', '-v', 'ON_ERROR_STOP=1',
+              '-h', '/var/run/postgresql', '-U', 'postgres', '-d', 'pult_explain'
+          ], input=sql, text=True))
+
+          async def verify():
+              engine = create_async_engine(
+                  f'postgresql+asyncpg://{name}:{password}@127.0.0.1:5432/{name}',
+                  connect_args={'timeout': 5, 'ssl': False})
+              try:
+                  async with engine.connect() as conn:
+                      identity = (await conn.execute(text("""
+                          SELECT current_database(), current_user, oid, current_setting('server_version_num')::int
+                          FROM pg_database WHERE datname=current_database()
+                      """))).one()
+                      if identity[:3] != (name, name, oid) or not 160000 <= identity[3] < 170000:
+                          raise RuntimeError('Unexpected finance test database')
+                  factory = async_sessionmaker(engine, expire_on_commit=False)
+                  await verify570(factory)
+                  await verify575(factory)
+                  await verify_multi(factory)
+                  print('Finance history load:', await verify_load(factory))
+              finally:
+                  await engine.dispose()
+
+          asyncio.run(verify())
+          PY
+
       - name: Real PG16 startup migrations (isolated databases)
         env:
           PULT_TEST_PG_URL: postgresql+psycopg2://postgres:postgres@localhost:5432/pult_explain
