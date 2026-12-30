@@ -77,14 +77,20 @@ def test_dockerfile_openssl_build_runtime_versions_match():
 
 
 def test_dockerfile_openssl_uses_reviewed_available_revision():
-    """19Nov2026: signed Alpine v3.24 replaced 3.5.9-r0 with 3.5.9-r1.
+    """Keep the exact OpenSSL revision reported by Alpine v3.24 CI.
 
     Matching three stale pins still passes the closure guard above, but cannot
     build. Keep this independently reviewed revision exact; never auto-bump it.
     """
     df = _code(_r(DOCKERFILE))
     for package in ("openssl-dev", "libssl3", "libcrypto3"):
-        assert re.findall(rf"\b{package}=([^\s\\]+)", df) == ["3.5.9-r1"], package
+        assert re.findall(rf"\b{package}=([^\s\\]+)", df) == ["3.5.10-r0"], package
+
+
+def test_dockerfile_xz_uses_reviewed_available_revision():
+    df = (Path(__file__).resolve().parents[2] / "ops/pitr/Dockerfile").read_text(encoding="utf-8")
+    for package, count in (("xz-dev", 1), ("xz-libs", 2)):
+        assert re.findall(rf"\b{package}=([^\s\\]+)", df) == ["5.8.5-r0"] * count, package
 
 
 def test_dockerfile_libxml2_build_runtime_versions_match():
