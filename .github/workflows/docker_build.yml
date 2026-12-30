@@ -2,6 +2,12 @@ name: Docker Build
 
 on:
   workflow_dispatch:
+    inputs:
+      finance_history_pg_enabled:
+        description: "История в PostgreSQL: проверить сборку с включённым клиентом (без деплоя)"
+        type: boolean
+        required: false
+        default: false
   pull_request:
     paths:
       - backend/Dockerfile
@@ -39,6 +45,11 @@ jobs:
     permissions:
       contents: read
     timeout-minutes: 20
+    # One explicit opt-in. The backend flag is runtime configuration, never
+    # baked into the backend image. Push and PR builds keep local history.
+    env:
+      FINANCE_HISTORY_PG_ENABLED: ${{ github.event_name == 'workflow_dispatch' && inputs.finance_history_pg_enabled && 'true' || 'false' }}
+      NEXT_PUBLIC_FINANCE_HISTORY: ${{ github.event_name == 'workflow_dispatch' && inputs.finance_history_pg_enabled && '1' || '0' }}
 
     steps:
       - name: Checkout repository
@@ -93,6 +104,7 @@ jobs:
           tags: pult-frontend:ci
           build-args: |
             NEXT_PUBLIC_API_URL=https://api.example.com
+            NEXT_PUBLIC_FINANCE_HISTORY=${{ env.NEXT_PUBLIC_FINANCE_HISTORY }}
           cache-from: type=gha,scope=frontend
           cache-to: type=gha,scope=frontend,mode=max
 
