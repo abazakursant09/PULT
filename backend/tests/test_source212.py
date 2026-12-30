@@ -10,9 +10,10 @@ ROUTE = dict(donor="shop-2", label="Склад Б", fee=31, eta="2024-03-01",
 
 def test_arrival_on_first_or_before_and_only_external_surplus():
     assert source(RISK, dict(ROUTE, extra=99), 2) == dict(
-        kind="move", donor="shop-2", label="Склад Б", fee=31, eta="2024-03-01", qty=2, net=189)
+        kind="move", donor="shop-2", label="Склад Б", fee=31, eta="2024-03-01",
+        qty=2, donor_loss=80, net=189)
     early = source(RISK, dict(ROUTE, eta="2024-02-29"), 8)
-    assert early["qty"] == 3 and early["net"] == 299
+    assert (early["qty"], early["donor_loss"], early["net"]) == (3, 120, 299)
 
 
 @pytest.mark.parametrize("changes", [

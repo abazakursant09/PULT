@@ -1,6 +1,7 @@
 """Hash finance history values on insert."""
 
 from alembic import op
+import sqlalchemy as sa
 
 revision = "fhi1a2b3c4d01"
 down_revision = "fhh1a2b3c4d01"
@@ -41,10 +42,28 @@ $install$;
 
 
 def upgrade():
+    if op.get_context().dialect.name == "sqlite":
+        from models.finance_history570 import SQLITE_TRIGGER, register_hash570
+
+        conn = op.get_bind()
+        register_hash570(conn.connection.dbapi_connection)
+        columns = sa.inspect(conn).get_columns("finance_history570")
+        if not any(c["name"] == "integrity570" for c in columns):
+            op.add_column("finance_history570", sa.Column(
+                "integrity570", sa.Text(), nullable=False, server_default=""
+            ))
+            op.execute("UPDATE finance_history570 SET integrity570 = finance_sha570(value)")
+        op.execute(SQLITE_TRIGGER)
+        return
     op.execute(SQL575)
 
 
 def downgrade():
+    if op.get_context().dialect.name == "sqlite":
+        op.execute("DROP TRIGGER IF EXISTS integrity575")
+        op.execute("DROP TRIGGER IF EXISTS finance570_missing")
+        op.drop_column("finance_history570", "integrity570")
+        return
     op.execute("SELECT pg_advisory_xact_lock(570, 0)")
     op.execute("DROP TRIGGER IF EXISTS integrity575 ON finance_history570")
     op.execute("DROP FUNCTION IF EXISTS finance_history570_integrity575()")
