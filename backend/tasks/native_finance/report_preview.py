@@ -216,9 +216,22 @@ def _ozon_result(books, store):
     for period in blocked:
         groups.pop(period, None)
     sheets = [sheet for entries in books.values() for sheet in entries]
-    return (ozon_logistics_growth(groups, sheets, _ozon_shop_id, blocked=blocked),
-            ozon_ads_review(groups, sheets, _ozon_shop_id, blocked=blocked),
-            ozon_promo_funding(groups, monthly_sheets, blocked))
+    logistics = ozon_logistics_growth(groups, sheets, _ozon_shop_id, blocked=blocked)
+    ads = ozon_ads_review(groups, sheets, _ozon_shop_id, blocked=blocked)
+    active = max(groups.keys() | blocked, default=None)
+    # History must be re-proved from this upload, not carried over from a previous
+    # screen. Preserve only a separate earlier comparison, never a current total.
+    if active and not logistics['rows']:
+        for earlier in sorted((p for p in groups if p < active), reverse=True):
+            previous = ozon_logistics_growth(groups, sheets, _ozon_shop_id, period=earlier, blocked=blocked)
+            if previous.get('total'):
+                logistics['historical'] = previous
+                if not ads['rows']:
+                    earlier_ads = ozon_ads_review(groups, sheets, _ozon_shop_id, period=earlier, blocked=blocked)
+                    if earlier_ads['rows']:
+                        ads['historical'] = earlier_ads
+                break
+    return logistics, ads, ozon_promo_funding(groups, monthly_sheets, blocked)
 
 
 def _ym_result(books, store):
@@ -307,5 +320,27 @@ def build_report_preview(market: str, external_store_id: str | None, raw_books: 
         return_basis = _return_projection(market, books, external_store_id)
     except ReportError:
         return_basis = dict(rows=[], note="Строки возвратов не удалось однозначно сверить в этом комплекте XLSX.")
+    from . import sku_logistics_ozon, sku_logistics_wb, sku_logistics_ym, return_trend
+    latest = logistics["period"].split(" → ")[-1] if logistics.get("period") else None
+    windows = []
+    if market == "wildberries":
+        sku_logistics = sku_logistics_wb.build(books, external_store_id, sku_basis, trend=windows)
+        name, amount, cases = "сводку и детализации WB", "Сумма за возвращённый товар по WB", "операции возврата WB"
+    elif market == "ozon":
+        sku_logistics = sku_logistics_ozon.build_with_history(books, external_store_id, sku_basis, _ozon_shop_id, latest)
+        windows = sku_logistics_ozon.return_windows(books, external_store_id, _ozon_shop_id, latest or sku_basis["period"])
+        name, amount, cases = "обе формы реализации Ozon и XLSX «По начислениям»", "Возвраты в реализации Ozon", "связанные возвраты в реализации Ozon"
+    else:
+        sku_logistics = sku_logistics_ym.build(books, external_store_id, sku_basis)
+        windows = sku_logistics_ym.return_windows(books, external_store_id)
+        name, amount, cases = "XLSX Маркета «О платежах», «По заказам» и «По стоимости услуг»", "Возвраты платежей ЯМ", "возвраты платежей ЯМ; это не подтверждение возврата товара"
+    trend = return_trend.project(windows, action=f"Сверьте {name}: нужны тот же магазин, закрытые периоды, связь с продажей и сходящиеся итоги. Сумму потерь не считаем.",
+                                 refund_label=amount, case_label=cases)
+    if market == "ozon" and len(windows) > 1 and (not windows[-1].complete or windows[-1].blocked):
+        history = return_trend.project(windows[:-1], action="", refund_label=amount, case_label=cases)
+        history["rows"] = [row for row in history["rows"] if "cost" in row]
+        if history["rows"]:
+            history["note"] = "Другой месяц. Только начисления из прежних сверенных XLSX; спорный месяц не включён. " + history["note"]
+            trend["historical"] = history
     return dict(logisticsGrowth=logistics, adReview=ads, promoFunding=promo,
-                skuBasis=sku_basis, returnBasis=return_basis)
+                skuBasis=sku_basis, returnBasis=return_basis, skuLogistics=sku_logistics, returnTrend=trend)

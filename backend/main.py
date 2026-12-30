@@ -174,6 +174,9 @@ app.include_router(ideas.router,                 prefix="/api/ideas",   tags=["i
 app.include_router(payments.router,              prefix="/api",         tags=["payments"])
 app.include_router(ai_image_service.router,      prefix="/api",         tags=["ai-image"])
 app.include_router(csv_import.router,            prefix="/api",         tags=["import"])
+if settings.finance_history_pg_enabled:
+    from finance569.routes570 import router as history570_router
+    app.include_router(history570_router, prefix="/api")
 app.include_router(native_finance.build_preview_router(
     get_db=get_db, get_current_user=get_current_user, owned_active_store=csv_import._owned_active_store,
     intake_builder=partial(build_configured_intake_preview, reviewed_path=settings.native_finance_reviewed_exports_path),

@@ -64,6 +64,7 @@ function securityHeaders() {
 const SENSITIVE_PAGE_PREFIXES = ['/dashboard/:path*', '/dashboard', '/account/:path*', '/verify-email']
 
 const nextConfig = {
+  outputFileTracingRoot: __dirname,
   reactStrictMode: true,
   async headers() {
     const sec = securityHeaders()
@@ -87,6 +88,5 @@ const nextConfig = {
   },
 }
 
-module.exports = nextConfig
-module.exports.buildCsp = buildCsp          // exported for tests
-module.exports.securityHeaders = securityHeaders
+// Next validates the returned plain object. Test helpers stay on the factory.
+module.exports = Object.assign(() => ({ ...nextConfig }), nextConfig, { buildCsp, securityHeaders })

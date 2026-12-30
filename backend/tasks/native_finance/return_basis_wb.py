@@ -2,6 +2,7 @@
 
 from collections import Counter, defaultdict
 from dataclasses import dataclass
+from datetime import date
 from decimal import Decimal
 from functools import cache
 from hashlib import sha256
@@ -10,6 +11,7 @@ import re
 
 from . import explain_wb, period, sku_basis_wb, wb, wb_weekly
 from .model import ZERO, identifier, money, norm
+from .return_reasons import Reason, exact_day, reason_cells, source_column
 from .xlsx import ReportError
 
 
@@ -24,7 +26,6 @@ _EXCESS = "Сумма единиц по возвратам превышает к
 _CAMPAIGN_HEADER = "id собственной акции продавца с дополнительной скидкой"
 _PROMO_ZERO = ("размер дополнительной скидки по собственной акции продавца, %",
                "скидка за промокод, %")
-_DIRECTIONS = {"к клиенту при продаже": "forward", "от клиента при возврате": "reverse"}
 # Shared evidence needs an affirmative category, not just a label that is
 # absent from the legacy SKU-linked fee exclusion list.
 _SHARED_FEE_CATEGORIES = {"удержание за нарушение условий", "компенсация ущерба"}
@@ -51,6 +52,10 @@ class _Line:
     other_candidate: bool
     no_promo_markers: bool = False
     campaign_only_fee: bool = False
+    return_reason: Reason | None = None
+    returned_on: date | None = None
+    delivery_booked: date | None = None
+    reversed_rrd: str | None = None
 
     @property
     def identity(self):
@@ -98,9 +103,11 @@ def _lines(summaries, details):
         operation_col = _column(header, "rrd id", "rrd_id", "rrdid")
         quantity_col = _column(header, "количество")
         sold_col = _column(header, "дата продажи")
+        returned_col = source_column(header, "Дата возврата")
+        booked_col = source_column(header, "Дата начисления логистики")
+        reversal_col = source_column(header, "RRD ID исходной логистики")
         shipping_col = _column(header, "услуги по доставке товара покупателю")
-        direction_col = _column(header, "виды доставок, штрафов и корректировок вв",
-                                "виды логистики, штрафов и корректировок", "вид логистики, штрафов и корректировок")
+        direction_col = _column(header, *wb._DELIVERY_DIRECTION_HEADERS)
         withholding_col = _column(header, "удержания")
         campaign_cols = [c for c, value in header.items() if norm(value) == _CAMPAIGN_HEADER]
         promo_code = _column(header, "id промокода")
@@ -115,7 +122,9 @@ def _lines(summaries, details):
             raw_shipping = row.get(shipping_col)
             delivery_kind, delivery_amount = None, None
             if wb._REASONS.get(role) == "logistics":
-                delivery_kind = _DIRECTIONS.get(details_label, "unknown")
+                delivery_kind = wb._DELIVERY_DIRECTIONS.get(details_label, "unknown")
+                if details_label == "сторно от клиента при возврате":
+                    delivery_kind = "reverse-credit"
                 if not norm(row.get(cols[wb._TYPE])) and raw_shipping not in (None, ""):
                     delivery_amount = money(raw_shipping)
             elif ("доставк" in role or "логистик" in role or
@@ -158,7 +167,12 @@ def _lines(summaries, details):
                         (-money(row[cols[wb._GOODS]]) if role == "возврат" else
                          money(row[cols[wb._GOODS]]) if role == "продажа" and (campaign_id or no_promo_markers) else None),
                         campaign_id, campaign_unclear, delivery_kind, delivery_amount,
-                        other_amount, other_candidate, no_promo_markers, campaign_only_fee)
+                        other_amount, other_candidate, no_promo_markers, campaign_only_fee,
+                        reason_cells(header, row, f"Детализация WB № {doc}, строки {number}")
+                        if role == "возврат" and norm(row.get(cols[wb._TYPE])) == "возврат" else None,
+                        exact_day(_sold_on(sheet, row.get(returned_col))) if role == "возврат" else None,
+                        exact_day(_sold_on(sheet, row.get(booked_col))) if delivery_kind else None,
+                        _id(row.get(reversal_col), r"[1-9][0-9]{0,19}") if delivery_kind == "reverse-credit" else None)
 
 
 def _key(store, domain, *parts):
@@ -178,7 +192,7 @@ def _decision_evidence(store, accepted):
     ]}
 
 
-def _fee_controls(books, details):
+def _fee_controls(books, details, *, delivery_corrections=None):
     groups = {"logistics": "стоимость доставки", "withholdings": "прочие удержания/выплаты"}
     expected = {group: {} for group in groups}
     for sheets in books.values():
@@ -199,6 +213,9 @@ def _fee_controls(books, details):
         for group, n, known, net in report.operations:
             if group not in groups or doc not in expected[group]:
                 continue
+            corrections = delivery_corrections.get(doc, ()) if delivery_corrections and group == "logistics" else ()
+            known += len(corrections)
+            net -= sum(corrections, ZERO)
             amount = expected[group][doc]
             if (n == known and amount == -net and (group != "logistics" or amount >= ZERO)
                     and group not in report.missing_charge_columns):

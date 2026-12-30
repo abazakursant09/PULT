@@ -21,9 +21,11 @@ class Settings(BaseSettings):
     # ── App ──────────────────────────────────────────────────────────────────
     app_env: str = "development"
     native_finance_preview_enabled: bool = False
+    finance_history_pg_enabled: bool = False
     # Optional operator-provisioned, read-only snapshot. Never set by an upload.
     native_finance_reviewed_exports_path: str | None = None
     native_finance_supply_path: str | None = None  # optional, operator-only, never an upload
+    native_finance_history_path: str | None = None  # optional, operator-only summary storage
 
     @field_validator("app_env", mode="after")
     @classmethod

@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -125,15 +125,19 @@ class FirstRunView(BaseModel):
     missing: list[str]
     # Latest attempt per enabled producer; independent of diagnosis availability.
     analysis_error_count: int = 0
+    xlsx: list[dict] | None = None
 
 
-@router.get("/today/first-run", response_model=FirstRunView)
+@router.get("/today/first-run", response_model=FirstRunView,response_model_exclude_none=True)
 async def get_first_run_state(
+    response: Response,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> FirstRunView:
     """Read-only. Counts existing rows; computes no diagnosis and writes nothing."""
     from services.first_run_state import compute_first_run_state
+    from tasks.native_finance.owner_pulse import dashboard
+    response.headers['Cache-Control']='no-store'
 
     # Same source the dashboard's card check uses, so "ready" here and a rendered diagnosis can
     # never disagree.
@@ -141,6 +145,7 @@ async def get_first_run_state(
     st = await compute_first_run_state(db, str(current_user.id), has_diagnosis=bool(feed))
 
     return FirstRunView(
+        xlsx=await dashboard(db,current_user),
         state=st.state,
         finance_days=st.finance_days,
         product_snapshots=st.product_snapshots,

@@ -5,7 +5,7 @@ from dataclasses import replace
 from datetime import date, timedelta
 import re
 
-from .financial_rules import money as rub
+from .financial_rules import Z, money as rub
 from . import explain_ozon as realization, ozon
 from .model import money, norm, single_header
 from .xlsx import ReportError
@@ -64,7 +64,7 @@ def _accrual(sheet, period, store, shop_id):
     if native is None or native.scope != period or native.reported_total != native.total:
         raise ReportError("Не закрыт контрольный итог начислений.")
     final = next(col for col, value in sheet.rows[head][1].items() if norm(value) in ozon._FINAL)
-    buckets = defaultdict(lambda: [0, []])
+    buckets = defaultdict(lambda: {"charges": Z, "credits": Z, "charge_rows": [], "credit_rows": []})
     seen = set()
     incomplete = False
     control = None
@@ -92,11 +92,19 @@ def _accrual(sheet, period, store, shop_id):
             raise ReportError("Неразличимые строки доставки в одном отчёте.")
         seen.add(fingerprint)
         amount = buckets[label]
-        amount[0] -= value
-        amount[1].append(line)
-    if any(value < 0 for value, _ in buckets.values()):
+        if target != kind:
+            amount["credits"] += value
+            amount["credit_rows"].append(line)
+        else:
+            amount["charges"] -= value
+            amount["charge_rows"].append(line)
+    if any(_net(bucket) < 0 for bucket in buckets.values()):
         raise ReportError("Сторно превышает расход своей статьи.")
     return buckets, incomplete, control
+
+
+def _net(bucket):
+    return bucket["charges"] - bucket["credits"]
 
 
 def _unique_accrual(sheets, period, store, shop_id):
@@ -210,9 +218,22 @@ def ozon_logistics_growth(groups, sheets, shop_id, *, period: str | None = None,
             f" и ещё {len(rows)-4}" if len(rows) > 4 else "")
 
     for label in sorted(before.keys() & after.keys()):
-        a, a_refs = before[label]
-        b, b_refs = after[label]
-        result["rows"].append(line(label, a, b, [ref(prior, a_refs), ref(active, b_refs)]))
+        a, b = before[label], after[label]
+        evidence = [ref(month, sorted(bucket["charge_rows"] + bucket["credit_rows"]))
+                    for month, bucket in ((prior, a), (active, b))]
+        row = line(label, _net(a), _net(b), evidence)
+        charges_delta, credits_delta = b["charges"] - a["charges"], a["credits"] - b["credits"]
+        row["note"] = (f"Начислено: {rub(a['charges'])} → {rub(b['charges'])}; "
+                       f"сторно уменьшило начисления на {rub(a['credits'])} → {rub(b['credits'])}. "
+                       "Это составляющие суммы нетто, не отдельные расходы. Количество операций и тариф не подтверждены.")
+        if _net(b) > _net(a):
+            focus = "credit_rows" if credits_delta > charges_delta else "charge_rows"
+            kind = "сторно (сумма, уменьшающая расход, стала меньше)" if focus == "credit_rows" else "начисления"
+            source = "; ".join(ref(month, bucket[focus]) if bucket[focus] else
+                               f"{month}: в сверенном отчёте таких строк нет"
+                               for month, bucket in ((prior, a), (active, b)))
+            row["action"] = f"Сначала сверьте {kind} по статье «{label}»: {source}."
+        result["rows"].append(row)
     if gaps:
         result["note"] += " " + " ".join(gaps)
         result["emptyAction"] = " ".join(gaps)
@@ -222,7 +243,7 @@ def ozon_logistics_growth(groups, sheets, shop_id, *, period: str | None = None,
     # outside the delivery group. Each included source row has one bucket.
     if result["rows"] and not gaps and before_control is not None and after_control is not None:
         result["total"] = line("Услуги доставки — нетто",
-                               sum(v for v, _ in before.values()), sum(v for v, _ in after.values()),
+                               sum(map(_net, before.values())), sum(map(_net, after.values())),
                                [f"Ozon «По начислениям», {month}, группа «Услуги доставки»; "
                                 f"контроль всего отчёта — строка {control}"
                                 for month, control in zip(months, (before_control, after_control), strict=True)])

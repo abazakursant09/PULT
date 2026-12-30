@@ -107,12 +107,12 @@ def _target(target: str) -> str:
 
 def _cell(c: ET.Element, strings: list[str]) -> Cell:
     kind = c.get("t", "n")
-    item = c.find("./{*}v")
+    item = next((e for e in c if e.tag == "v" or e.tag.endswith("}v")), None)
     value = item.text if item is not None else None
     if kind == "inlineStr":
         inline = c.find("./{*}is")
         return _rich_text(inline) if inline is not None else None
-    if c.find("./{*}f") is not None and value is None:
+    if value is None and any(e.tag == "f" or e.tag.endswith("}f") for e in c):
         # A formula without a cached value is unknown, never a zero or an empty cell.
         return "\x00"
     if value is None:
@@ -129,15 +129,42 @@ def _cell(c: ET.Element, strings: list[str]) -> Cell:
     return "\x00"
 
 
-def read_xlsx(raw: bytes) -> tuple[Sheet, ...]:
+def _sheet_rows(z, path):
+    parser = ET.XMLPullParser(events=("start", "end"))
+    stack = []
+    tail = b""
+    with z.open(path) as src:
+        while chunk := src.read(65536):
+            probe = tail + chunk.upper()
+            if b"\x00" in probe or b"<!DOCTYPE" in probe or b"<!ENTITY" in probe:
+                raise ReportError("В книге обнаружено неподдерживаемое XML.")
+            tail = probe[-12:]
+            parser.feed(chunk)
+            for event, elem in parser.read_events():
+                if event == "start":
+                    stack.append(elem.tag.rsplit("}", 1)[-1])
+                    if len(stack)>64:
+                        raise ReportError("Слишком сложная структура листа.")
+                else:
+                    if stack == ["worksheet", "sheetData", "row"]:
+                        yield elem
+                        elem.clear()
+                    stack.pop()
+    parser.close()
+
+
+def read_xlsx(raw: bytes, *, local_large=False) -> tuple[Sheet, ...]:
     if not raw.startswith(b"PK\x03\x04") or len(raw) > MAX_BYTES:
         raise ReportError("Нужен исходный файл XLSX не больше 10 МБ.")
     try:
         with ZipFile(BytesIO(raw)) as z:
             parts = z.infolist()
             names = set(z.namelist())
+            limit = 80*1024*1024 if local_large else _MAX_EXPANDED
             if (len(parts) > 220 or len(parts) != len(names)
-                    or sum(p.file_size for p in parts) > _MAX_EXPANDED):
+                    or sum(p.file_size for p in parts) > limit
+                    or sum(p.file_size for p in parts if not re.fullmatch(
+                        r"xl/worksheets/[A-Za-z0-9_.-]+\.xml", p.filename)) > _MAX_EXPANDED):
                 raise ReportError("Книга слишком большая или содержит повторяющиеся части.")
             if any(p.flag_bits & 1 for p in parts):
                 raise ReportError("Защищённые паролем книги не поддерживаются.")
@@ -169,13 +196,12 @@ def read_xlsx(raw: bytes) -> tuple[Sheet, ...]:
                 if path in seen:
                     raise ReportError("Один лист книги указан более одного раза.")
                 seen.add(path)
-                root = _xml(z, path)
                 rows = []
                 last = 0
-                for el in root.findall("./{*}sheetData/{*}row"):
+                for el in _sheet_rows(z, path):
                     row_count += 1
                     r = int(el.get("r", last + 1))
-                    if row_count > _MAX_ROWS or not last < r <= 1_048_576:
+                    if row_count > (80000 if local_large else _MAX_ROWS) or not last < r <= 1_048_576:
                         raise ReportError("Слишком много строк или нарушена структура листа.")
                     last = r
                     row = {}
@@ -185,7 +211,7 @@ def read_xlsx(raw: bytes) -> tuple[Sheet, ...]:
                         idx = _col(c.attrib["r"], r) if "r" in c.attrib else prev_col + 1
                         if idx > 256:
                             raise ReportError("В книге слишком много колонок для сверки.")
-                        if count > _MAX_CELLS or idx in row:
+                        if count > (1200000 if local_large else _MAX_CELLS) or idx in row:
                             raise ReportError("Слишком много ячеек или нарушена структура листа.")
                         row[idx] = _cell(c, strings)
                         prev_col = idx

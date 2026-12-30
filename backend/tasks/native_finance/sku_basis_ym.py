@@ -53,7 +53,7 @@ def _transactions(sheets):
                    norm(row.get(cols[ym._TYPE])), money(row[cols[ym._AMOUNT]]), tab, line)
 
 
-def build(books, store):
+def build(books, store, *, selected_period=None):
     """Project the newest controlled payment month; older books can prove refunds.
 
     All evidence is scoped to the independently bound shop before joining the
@@ -72,6 +72,8 @@ def build(books, store):
                 blocked.update(sku for _, sku in items & positions)
                 items.update(positions)
             elif report.format == "ym_netting":
+                if selected_period and report.scope and report.scope > selected_period:
+                    continue
                 if not report.scope or report.scope in payments or report.reported_total != report.total:
                     return _empty("Нужна одна полная сверенная форма «О платежах» на каждый месяц.")
                 payments[report.scope] = (report, sheets)
@@ -79,7 +81,9 @@ def build(books, store):
         return _empty("Не удалось сверить структуру или контрольные суммы форм Маркета.")
     if not payments:
         return _empty("Нет сверенной формы «О платежах» за полный месяц.")
-    period = max(payments)
+    period = selected_period or max(payments)
+    if period not in payments:
+        return _empty("Нет сверенной формы «О платежах» за выбранный месяц.", period)
     if not orders:
         return _empty("Нужна форма «По заказам» для независимой сверки платежей.", period)
 
