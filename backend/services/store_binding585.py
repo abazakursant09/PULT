@@ -70,6 +70,16 @@ class BindingConflict(Exception):
 
 async def confirm_binding(db: AsyncSession, owner: str, store_id: str, code: str) -> None:
     """Caller commits or rolls back. Lock ownership together with the target."""
+    if db.get_bind().dialect.name == "postgresql":
+        # Uniqueness spans cabinets, including claims with no existing row.
+        # Serialize writers before taking any row locks, never upgrade after
+        # UPDATE. Ordinary readers remain concurrent until commit/rollback.
+        await db.execute(text("LOCK TABLE marketplace_stores IN SHARE ROW EXCLUSIVE MODE"))
+        # A transaction-wide snapshot (e.g. taken by authentication) could
+        # otherwise miss the preceding writer even after the lock is granted.
+        isolation = (await db.execute(text("SHOW transaction_isolation"))).scalar_one()
+        if isolation != "read committed":
+            raise BindingConflict
     row = (await db.execute(
         # Read cabinet identity from the locked row, not a cached ORM instance.
         select(Store.marketplace, Store.external_store_id, Store.marketplace_account_id,
@@ -107,11 +117,6 @@ async def confirm_binding(db: AsyncSession, owner: str, store_id: str, code: str
     else:
         raise BindingConflict
 
-    # The schema's uniqueness constraint covers only one cabinet. Serialize
-    # this endpoint's claims across cabinets too. SQLite serializes writers.
-    if db.get_bind().dialect.name == "postgresql":
-        await db.execute(text("SELECT pg_advisory_xact_lock(585, hashtext(:claim))"),
-                         {"claim": market + ":" + grant.external_store_id})
     if grant.expires_at <= time.time():
         raise BindingDenied
     result = await db.execute(

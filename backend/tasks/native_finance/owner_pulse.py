@@ -92,6 +92,50 @@ def _forms(periods,view):
         if doc.get('status')=='accepted' and period in doc['periods']
         for name in doc.get('form','').split(' + ') if name}) for period in periods}
 
+def _verified_latest(market, periods, view):
+    """Only supersede the legacy SKU fallback with complete, reconciled evidence."""
+    intake = view.get('intake') or {}
+    if (market not in ('wildberries', 'yandex') or intake.get('market') != market
+            or list(periods) != intake.get('periods') or len(periods) != 2):
+        return False
+    latest = periods[-1]
+    audit = view.get('itemAudit') or {}
+    owner = audit.get('owner') or {}
+    basis = view.get('skuBasis') or {}
+    expected = periods[0][:10] + '/' + latest[-10:] if market == 'wildberries' else latest[:7]
+    if (owner.get('covered') is not True or owner.get('shared') != '0'
+            or owner.get('gaps') != [] or owner.get('period') != expected
+            or basis.get('period') != expected):
+        return False
+    rows = [r for r in view.get('native81', []) if r.get('period') == latest]
+    by_sku = {r.get('sku'): r for r in rows}
+    if not rows or len(rows) != len(by_sku):
+        return False
+    items = view.get('items66') or []
+    for group in (items, basis.get('rows') or [], audit.get('items') or []):
+        if len(group) != len(rows) or {r.get('sku') for r in group} != set(by_sku):
+            return False
+    if any(r.get('limited') is not False for r in audit['items']):
+        return False
+    for item in items:
+        sku = item['sku']
+        row = by_sku[sku]
+        if (not sku or item.get('period') != latest or item.get('complete') is not True
+                or item.get('missing') != [] or not item.get('refs') or not row.get('refs')
+                or item.get('hasReturns') or row.get('refunds') != 0
+                or type(item.get('amount')) is not int or item['amount'] != row.get('net')
+                or type(item.get('qty')) is not int or item['qty'] <= 0
+                or type(item.get('sales')) is not int or item['sales'] < 0):
+            return False
+        # Market payment rows do not prove units. Only a reconciled order can.
+        for key in ('qty', 'sales'):
+            if market == 'yandex' and row.get(key) is None:
+                continue
+            if row.get(key) != item[key]:
+                return False
+    return True
+
+
 def store(db,channel,revision,item,view,*,market=None):
     from .demand209 import remember
     remember(db,channel,revision,view.get('signals',{}).get('portfolio'))
@@ -147,7 +191,7 @@ def store(db,channel,revision,item,view,*,market=None):
         data['profitBasis']=view['comparison']['bookedSku']
     else:
         partial=view.get('skuBasis') or {}
-        if partial.get('period') and partial.get('rows'):
+        if partial.get('period') and partial.get('rows') and not _verified_latest(market, periods, view):
             data['partial']=dict(period=partial['period'],rows=[
                 dict({key:r[key] for key in ('sku','realization','realizationLabel','missing')},
                      refs=r['refs'][:4],parts=r.get('realizationParts'))

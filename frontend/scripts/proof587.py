@@ -1,5 +1,7 @@
 """Offline proof: run python -B frontend/scripts/proof587.py with project PYTHONPATH and NODE_PATH."""
 import json
+import sqlite3
+from contextlib import closing
 import subprocess
 from hashlib import sha256
 from pathlib import Path
@@ -8,6 +10,7 @@ import test_wb81 as wb
 import test_ozon81 as oz
 import test_ym73 as ym
 from tasks.native_finance.native_intake import build_configured_intake_preview
+from tasks.native_finance import owner_pulse
 
 
 def main():
@@ -33,10 +36,12 @@ def main():
         periods = view['intake']['periods']
         assert len(periods)==2 and view['intake']['files']==len(files)
         assert all(d['status']=='accepted' for d in view['documentReview']['documents'])
-        shop = dict(id='proof-'+market, label=market, market=market, periods=periods,
-                    costScope=sha256(market.encode()).hexdigest(), count=len(files),
-                    revision=sha256(b''.join(files)).hexdigest(), lines=[], suggestions={},
-                    native81=view['native81'], items66=view.get('items66', []))
+        with closing(sqlite3.connect(':memory:')) as db:
+            owner_pulse.store(db, market, sha256(b''.join(files)).hexdigest(),
+                              dict(periods=periods), view, market=market)
+            shop = owner_pulse.digest(db, market)
+        shop.update(id='proof-'+market, label=market, market=market,
+                    costScope=sha256(market.encode()).hexdigest())
         cases.append(dict(shop=shop, unit=unit, extra=37, expenses=['1.23','2.34','0.56']))
         row, = [r for r in shop['native81'] if r['period']==periods[1]]
         assert row['refs']

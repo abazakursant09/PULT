@@ -88,6 +88,8 @@ async def _exercise(url, monkeypatch):
     transport = ASGITransport(app=app)
     try:
         async with engine.begin() as conn:
+            version = int(await conn.scalar(text("SHOW server_version_num")))
+            assert version // 10000 == 16, f"Expected PostgreSQL 16, got {version}"
             print("PostgreSQL", await conn.scalar(text("SHOW server_version")))
             for model in (routes.User, Workspace, routes.MarketplaceAccount,
                           routes.MarketplaceStore, routes.MarketplaceConnection):

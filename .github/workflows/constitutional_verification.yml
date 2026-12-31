@@ -65,6 +65,50 @@ jobs:
           node --experimental-strip-types scripts/verify-native-finance-reconciliation.mjs
           node scripts/check-owner-component.cjs
 
+  seller-binding-pg16:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: "3.13"
+      - name: Install locked backend dependencies
+        run: pip install --require-hashes -r requirements-ci.lock
+      - name: Prepare disposable PostgreSQL 16 binaries
+        run: |
+          if [ ! -x /usr/lib/postgresql/16/bin/initdb ]; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-16
+          fi
+      - name: Store binding (disposable native PG16, no skips)
+        env:
+          APP_ENV: test
+          PG_BIN_573: /usr/lib/postgresql/16/bin
+        run: |
+          set -euo pipefail
+          for tool in initdb pg_ctl postgres; do
+            test -x "$PG_BIN_573/$tool" || { echo "::error::Missing PG16 tool: $tool"; exit 1; }
+          done
+          export PYTHONPATH="$PWD:$PWD/../frontend/scripts"
+          report="$(mktemp "$RUNNER_TEMP/binding587.XXXXXXXX.xml")"
+          python -B -m pytest --noconftest -p no:cacheprovider -q -s --runxfail \
+            tests/test_binding587.py::test_binding587 --junitxml="$report"
+          python -B - "$report" <<'PY'
+          import sys
+          from xml.etree import ElementTree
+
+          cases = ElementTree.parse(sys.argv[1]).findall('.//testcase')
+          if (len(cases) != 1 or cases[0].get('name') != 'test_binding587'
+                  or any(cases[0].find(tag) is not None for tag in ('skipped', 'failure', 'error'))):
+              raise SystemExit('Expected exactly one passing test_binding587 on PostgreSQL 16')
+          PY
+
   # PULT-LAUNCH-2.5E-1 — REAL PostgreSQL proof that the eco1a2b3c4d01 migration applies on top of the
   # full Alembic chain over NON-EMPTY observation tables (backfill, NOT NULL, no default) AND that the
   # change-only latest-of-series lookup uses ix_price_obs_series / ix_promo_obs_series (incl. the

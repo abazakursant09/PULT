@@ -1,9 +1,11 @@
-// From pilot root: node frontend/scripts/coverage589.cjs (NODE_PATH as in 588).
+// From repo root: node frontend/scripts/coverage589.cjs [--check]
+// Requires installed frontend dependencies and Playwright's local Chromium.
 const path=require('node:path'), fs=require('node:fs'), assert=require('node:assert/strict')
 const {chromium}=require('@playwright/test')
 const {buildSync}=require('esbuild')
 const root=path.resolve(__dirname,'..')
 const out=path.resolve(root,'../output/render589')
+const checkOnly=process.argv.includes('--check')
 const read=p=>fs.readFileSync(path.join(root,p),'utf8')
 const ids=[1,2,4,5,8,10,15,18,29,30,34,39,40,41,52,79,118,139]
 const sources=['Продажи и расходы','Вклад за два периода','Цена и затраты','План и факт рекламы',
@@ -42,16 +44,20 @@ new Function('ids','checks','functions','inputs','encode','__dirname','require',
  ids,checks,functions,inputs,encode,__dirname,require,{log(){}})
 assert.equal(Object.keys(checks).length,18)
 assert.equal(Object.keys(inputs).length,16)
-fs.mkdirSync(out,{recursive:true})
-const shell=path.join(process.env.LOCALAPPDATA,'ms-playwright','chromium_headless_shell-1228')
-const exe=fs.readdirSync(shell,{recursive:true}).find(f=>/headless[_-]shell\.exe$/i.test(f))
-assert(exe)
+if(!checkOnly)fs.mkdirSync(out,{recursive:true})
 
 const imports=Object.values(functions).map(fn=>"import {"+fn+"} from './lib/native-finance/"+fn+"'").join('\n')
 const entry=imports+`
 import {decisions62} from './lib/native-finance/decisions62'
 import {freeze87} from './lib/native-finance/forecast87'
 import {mark148} from './lib/native-finance/follow148'
+// Use the application's section order and labels, not another run's report.
+window.sectionNames589=()=>decisions62({
+  shops:[{id:'labels589',label:'Синтетика',market:'ozon',costScope:'labels589',
+    revision:'v1',count:2,lines:[],suggestions:{},
+    periods:['2026-04-01/2026-04-30','2026-05-01/2026-05-31']}],
+  entries:[],goal:null,snapshot:null
+},window.localStorage).map(section=>section.name)
 const algorithms={${Object.entries(functions).map(([id,f])=>id+':'+f)}}
 function forecastArgs(disk){
  const jul='2026-07-01/2026-07-31',aug='2026-08-01/2026-08-31',sep='2026-09-01/2026-09-30'
@@ -117,9 +123,10 @@ window.calculate=({id,raw,label,source})=>{
 `
 async function main(){
  const code=buildSync({stdin:{contents:entry,resolveDir:root,loader:'ts'},bundle:true,write:false,
-   nodePaths:[process.env.NODE_PATH],tsconfig:path.join(root,'tsconfig.json'),jsx:'automatic',
+   nodePaths:(process.env.NODE_PATH||'').split(path.delimiter).filter(Boolean),
+   tsconfig:path.join(root,'tsconfig.json'),jsx:'automatic',
    define:{'process.env.NODE_ENV':'"production"','process.env.NEXT_PUBLIC_FINANCE_HISTORY':'"0"','process.env.NEXT_PUBLIC_API_URL':'""'}}).outputFiles[0].text
- const browser=await chromium.launch({executablePath:path.join(shell,exe),headless:true,
+ const browser=await chromium.launch({headless:true,
    args:['--disable-background-networking','--disable-component-update','--no-proxy-server']})
  const matrix=[]
  try{
@@ -130,9 +137,10 @@ async function main(){
    await page.goto(origin)
    await page.setContent('<!doctype html><meta charset=utf-8><style>body{background:#242525;color:#fff4df;font:21px/1.5 Segoe UI, sans-serif}main{padding:42px;border:1px solid #bca580;background:#2e3031;white-space:pre-line}small,strong{color:#ebcfa3;letter-spacing:1px}h1{font-size:32px;line-height:1.2}footer{border-top:1px solid #736555;padding-top:20px;font-size:16px;color:#ded4bf}</style><main></main>')
    await page.addScriptTag({content:code})
-   const names=read('../output/render588/matrix.md')
+   const names=await page.evaluate(()=>window.sectionNames589())
    for(const [i,id] of ids.entries()){
-     const label=names.split('| '+id+' | C | ')[1].split(' |')[0]
+     const label=names[id]
+     assert(typeof label==='string' && label.trim(), 'Missing section label: '+id)
      const source=sources[i],fn=functions[id]
      try{
        const record=await page.evaluate(x=>window.calculate(x),{id,raw:inputs[id],label,source})
@@ -140,16 +148,22 @@ async function main(){
        const panel=page.locator('main'), txt=await panel.innerText()
        assert(!/NaN|undefined|Infinity/.test(txt)&&txt.includes(record.tuple[2])&&txt.includes(record.tuple[4].slice(0,12)))
        const shot=String(id).padStart(3,'0')+'.png'
-       await panel.screenshot({path:path.join(out,shot)})
+       const png=await panel.screenshot(checkOnly?{type:'png'}:{path:path.join(out,shot)})
+       assert(png.length>0, 'Empty screenshot: '+id)
        matrix.push({id,label,fn,source,shot,...record})
        console.log(id,fn,record.ctx)
      }catch(e){console.error(id,e.message.slice(0,500));matrix.push({id,label,source,fn,error:e.message})}
    }
  }finally{await browser.close()}
  const passed=matrix.filter(r=>r.shot).length
+ if(checkOnly){
+   assert.equal(passed,ids.length)
+   console.log('PASS '+passed+'/'+ids.length+' (no files written)')
+   return
+ }
  fs.writeFileSync(path.join(out,'results.json'),JSON.stringify(matrix,null,2))
  const lines=['# 589 · Проверка 18 разделов C','',
-   'Chromium: '+passed+'/18. Запуск из корня: `node frontend/scripts/coverage589.cjs` с NODE_PATH стенда 588.',
+   'Chromium: '+passed+'/18. Запуск из корня: `node frontend/scripts/coverage589.cjs`.',
    'Сравнение с coverage587: статус, копейки, заголовок, пояснение и действие. Суммы не складываются. — означает отсутствие денежной метрики.',
    'Входы — синтетические аргументы модульных тестов, включая уже вычисленные показатели. №118 — прогноз из предыдущей пары; №139 — отметка решения без карточек прибыли.',
    'Снимки тестового стенда, не Seller62. Отдельная колонка — вызов decisions62 с тем же контекстом, где применимо. Не проверены путь через prepare250, ввод в UI, XLSX, БД и корректность самих формул независимым эталоном.','',
