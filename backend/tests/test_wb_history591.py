@@ -51,6 +51,30 @@ def test_full_wb_history_keeps_reconciled_latest_period_eligible():
     assert not pulse.get("partial"), "A two-week SKU fallback blocks the verified weekly WB result"
 
 
+@pytest.mark.parametrize("market,external", [("wildberries", "7100"), ("yandex", "910703")])
+def test_legacy_history_rechecked_without_rewriting(tmp_path, market, external):
+    from tasks.native_finance import owner_pulse
+    from test_ym73 import full73
+
+    path = tmp_path / "synthetic591.sqlite"
+    identity = ("owner591", "shop591", market, external)
+    books = full81() if market == "wildberries" else full73()
+    view = build_configured_intake_preview(market, external, books, "auto", reviewed_path=None)
+    with patch.object(owner_pulse, "_verified_latest", return_value=False):
+        summary_history.history(str(path), identity, view, books)
+    def payload():
+        with closing(sqlite3.connect(path)) as db:
+            return db.execute("SELECT payload FROM trends_v1").fetchone()[0]
+    original = payload()
+    assert '"partial"' in original
+    shop, = owner_pulse.overview(str(path), [("shop591", "Test", market, external)], "owner591")
+    assert not shop.get("partial")
+    assert not summary_history.history(str(path), identity)[0]["pulse"].get("partial")
+    assert payload() == original
+    assert len(summary_history.history(str(path), identity, view, books)) == 1
+    assert payload() == original
+
+
 @pytest.mark.parametrize("case", ["missing_cost_breakdown", "missing_quantity", "summary_delta"])
 def test_incomplete_wb_history_stays_blocked(case):
     files = {

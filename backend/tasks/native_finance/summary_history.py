@@ -77,7 +77,7 @@ def _history_with_revision(filename, identity, view, files, change=None):
                        (json.dumps(payload),channel,change.revision))
         rows=owner_watch.present(present(read()))
         if rows:
-            pulse=owner_pulse.digest(db,channel)
+            pulse=owner_pulse.digest(db,channel,market=identity[2])
             if pulse:
                 rows[0]['pulse']=pulse
         return rows, revision
