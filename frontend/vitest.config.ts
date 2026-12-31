@@ -16,7 +16,11 @@ export default defineConfig({
     environment: 'jsdom',
     globals: true,
     setupFiles: ['./tests/setup.tsx'],
-    include: ['tests/**/*.test.{ts,tsx}'],
+    include: [
+      'tests/**/*.test.{ts,tsx}',
+      'components/stores/StoreMoney584.test.tsx',
+      'lib/native-finance/documents586.test.ts',
+    ],
     css: false,
   },
   resolve: {

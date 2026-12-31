@@ -1,5 +1,8 @@
 import {useEffect,useMemo,useState} from 'react'
+import {empty586} from '@/lib/native-finance/empty586'
+import {documents586} from '@/lib/native-finance/documents586'
 import {Sync570} from './Sync570'
+import {StoreMoney584} from './StoreMoney584'
 import {levels,marketName,prepare250} from '@/lib/native-finance/board250'
 import {decisions62} from '@/lib/native-finance/decisions62'
 import {formatDriverMoney as rub,skuUnitPrice} from '@/lib/native-finance/money'
@@ -143,6 +146,7 @@ export function Seller62({summary,values,snapshot}:{summary:Args[0];values:Args[
   const n=selected<rows.length?selected:0
   const active=rows[n]
   const current=shops.find(s=>s.id===active?.store)
+  const documents=documents586(view,shops,global?'':store,active)
   const expenseShop=view===143&&current?owner159(current):null
   const proof=view===5&&active?.status==='fact'?sections[7].rows.find(r=>r.store===active.store&&r.sku===active.sku&&r.status==='fact'):null
   const page=Math.floor(n/5)*5
@@ -177,24 +181,25 @@ export function Seller62({summary,values,snapshot}:{summary:Args[0];values:Args[
       </div>}
       {related(131).map(r=>{
         const id=r.store!
-        const row=(i:number)=>sections[i].rows.find(item=>item.store===id)
         const ready=r.status==='fact'&&r.amount!=null
         const {row:step,index}=priority359(sections,id)??{row:r,index:131}
         const shop=shops.find(s=>s.id===id)
-        const missing=!ready&&shop&&!step.action.includes('сторно')?needs519(shop):null
+        // A workbook cannot supply the seller's own unit cost.
+        const costEntry=/Заполните «Себестоимость SKU»/i.test(step.title)
+        const missing=!ready&&shop&&!costEntry&&!step.action.includes('сторно')?needs519(shop):null
         return <div className="s61grid" key={id}>
           <button type="button" className="s61item" style={{display:'block',width:'100%',textAlign:'left'}} aria-pressed={ready} onClick={()=>go(131,id)}>
             <span style={{display:'block'}}>{name(id)}</span>
-            <strong style={{display:'block',fontSize:'1.25rem',lineHeight:1.5,fontVariantNumeric:'tabular-nums'}}>{ready?rub(r.amount!):'Нужны данные'}</strong>
-            <small style={{display:'block'}}>{dates(r.detail.split(' · ')[0])}</small>
-            {row(143)?.amount!=null&&<small style={{display:'block'}}>После общих расходов: {rub(row(143)!.amount!)}</small>}
+            <StoreMoney584 store={id} period={shop?.periods[1]??''} summary={r}
+              profits={sections[143].rows} expenses={sections[11].rows} charges={sections[84].rows}/>
+            <small style={{display:'block'}}>{dates(shop?.periods[1]??r.detail.split(' · ')[0])}</small>
           </button>
           <div className="space-y-2">
             <strong>{step.sku&&!step.title.includes(step.sku)?'SKU '+step.sku+' · ':''}{step.title}</strong>
             {step.status==='model'&&step.amount!=null&&<p className="s61hint">Сценарий: {rub(step.amount,true)}. Не гарантия роста.</p>}
-            <p>{dates(step.action)}</p>
+            <p>Следующий шаг: {dates(missing?.action??step.action)}</p>
             {missing&&<details data-missing519><summary>Какой XLSX нужен?</summary>
-              <p>{missing.title}. {dates(missing.action)}</p>
+              <p>{missing.title}. {dates(step.action)}</p>
             </details>}
             <button className="underline" type="button" onClick={()=>go(index,id,step.sku)}>Разобрать →</button>
           </div>
@@ -367,7 +372,18 @@ export function Seller62({summary,values,snapshot}:{summary:Args[0];values:Args[
         }}>Открыть план магазина →</button>}
         {active.status==='model'&&view!==8&&view<22&&<p className="s61hint">Это прогноз. Не складывайте варианты одного товара. Сравните результат после следующей загрузки.</p>}
       </article>
-    </div>:<p>{view===13?'В доступных строках нет сигналов для проверки. Это не подтверждает полноту начислений. Сверьте комплект XLSX и детализацию по операциям.':view===5?'Пока нет проверенного результата. Сохраните решение и загрузите отчёт за следующий сопоставимый период.':'Нет подтверждённых позиций для этого раздела. Проверьте комплект отчётов и себестоимость.'}</p>}
+    </div>:<p data-empty586={view}>{empty586(view) || (view===13?'В доступных строках нет сигналов для проверки. Это не подтверждает полноту начислений. Сверьте комплект XLSX и детализацию по операциям.':'Нет подтверждённых позиций для этого раздела. Проверьте комплект отчётов и себестоимость.')}</p>}
+    {documents&&<aside data-documents586={view} className="space-y-2" aria-label="Проверка комплекта документов">
+      <h3 className="font-semibold">{documents.title}</h3>
+      {documents.items.map(({shop,lines})=><div key={shop.id}>
+        <b>{name(shop.id)}</b>
+        <ul className="s61hint">{lines.map(line=><li key={line}>{dates(line)}</li>)}</ul>
+        {!(current===shop&&(view===42||view>=50))&&
+          <a className="decision-tool inline-block mt-2" href={'/dashboard/stores/'+encodeURIComponent(shop.id)+'/import'}>
+            Проверить отчёты магазина →
+          </a>}
+      </div>)}
+    </aside>}
     </>}
   </section>
 }

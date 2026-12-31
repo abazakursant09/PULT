@@ -92,6 +92,47 @@ def _forms(periods,view):
         if doc.get('status')=='accepted' and period in doc['periods']
         for name in doc.get('form','').split(' + ') if name}) for period in periods}
 
+def _verified_latest(market, periods, view, basis):
+    """Only supersede the legacy SKU fallback with complete, reconciled evidence."""
+    if market not in ('wildberries', 'yandex') or len(periods) != 2:
+        return False
+    latest = periods[-1]
+    audit = view.get('itemAudit') or {}
+    owner = audit.get('owner') or {}
+    expected = periods[0][:10] + '/' + latest[-10:] if market == 'wildberries' else latest[:7]
+    if (owner.get('covered') is not True or owner.get('shared') != '0'
+            or owner.get('gaps') != [] or owner.get('period') != expected
+            or basis.get('period') != expected):
+        return False
+    rows = [r for r in view.get('native81', []) if r.get('period') == latest]
+    by_sku = {r.get('sku'): r for r in rows}
+    if not rows or len(rows) != len(by_sku):
+        return False
+    items = view.get('items66') or []
+    for group in (items, basis.get('rows') or [], audit.get('items') or []):
+        if len(group) != len(rows) or {r.get('sku') for r in group} != set(by_sku):
+            return False
+    if any(r.get('limited') is not False for r in audit['items']):
+        return False
+    for item in items:
+        sku = item['sku']
+        row = by_sku[sku]
+        if (not sku or item.get('period') != latest or item.get('complete') is not True
+                or item.get('missing') != [] or not item.get('refs') or not row.get('refs')
+                or item.get('hasReturns') or row.get('refunds') != 0
+                or type(item.get('amount')) is not int or item['amount'] != row.get('net')
+                or type(item.get('qty')) is not int or item['qty'] <= 0
+                or type(item.get('sales')) is not int or item['sales'] < 0):
+            return False
+        # Market payment rows do not prove units. Only a reconciled order can.
+        for key in ('qty', 'sales'):
+            if market == 'yandex' and row.get(key) is None:
+                continue
+            if row.get(key) != item[key]:
+                return False
+    return True
+
+
 def store(db,channel,revision,item,view,*,market=None):
     from .demand209 import remember
     remember(db,channel,revision,view.get('signals',{}).get('portfolio'))
@@ -147,7 +188,10 @@ def store(db,channel,revision,item,view,*,market=None):
         data['profitBasis']=view['comparison']['bookedSku']
     else:
         partial=view.get('skuBasis') or {}
-        if partial.get('period') and partial.get('rows'):
+        intake = view.get('intake') or {}
+        verified = (intake.get('market') == market and intake.get('periods') == list(periods)
+                    and _verified_latest(market, periods, view, partial))
+        if partial.get('period') and partial.get('rows') and not verified:
             data['partial']=dict(period=partial['period'],rows=[
                 dict({key:r[key] for key in ('sku','realization','realizationLabel','missing')},
                      refs=r['refs'][:4],parts=r.get('realizationParts'))
@@ -158,7 +202,7 @@ def store(db,channel,revision,item,view,*,market=None):
       (SELECT period FROM trends_v1 WHERE channel=? ORDER BY period DESC LIMIT 52)""",(channel,channel))
 
 
-def digest(db,channel):
+def digest(db,channel,*,market=None):
     if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='trends_v1'").fetchone():
         return None
     windows=[dict(revision=r,**json.loads(raw)) for r,raw in db.execute(
@@ -170,6 +214,13 @@ def digest(db,channel):
         start,_,length=span(w['periods'][1])
         return start==end+timedelta(days=1) and (days==length or line['basis'][0]=='matched')
     latest=windows[0]
+    # Older revisions persisted the legacy warning even for fully matched rows.
+    # Re-evaluate only this channel's latest snapshot, never combining windows.
+    partial = latest.get('partial')
+    if partial and market in ('wildberries', 'yandex'):
+        periods = latest['periods']
+        if _verified_latest(market, periods, latest, partial):
+            partial = None
     from .native81 import timeline
     for line in latest['lines']:
         line['times']=0
@@ -239,7 +290,7 @@ def digest(db,channel):
                 native81=timeline(windows),
                 insights=latest.get('insights',{}),
                 lines=latest['lines'],suggestions=suggestions,profitBasis=latest.get('profitBasis'),
-                partial=latest.get('partial'),analysisPair=latest.get('analysisPair'),
+                partial=partial,analysisPair=latest.get('analysisPair'),
                 **{k:latest[k] for k in ('skuDiscountEffect','campaignContribution','routes256','quality247') if k in latest},
                 sourceNotes=latest.get('sourceNotes',{}),forms=latest.get('forms',{}),coverage=latest.get('coverage',[]),itemAudit=latest.get('itemAudit'))
 
@@ -260,7 +311,7 @@ def overview(filename,shops,uid):
             else:
                 key,label,market,external,identity = shop
             channel=sha256(json.dumps((uid,key,market,identity),sort_keys=True).encode()).hexdigest()
-            data=digest(db,channel)
+            data=digest(db,channel,market=market)
             if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='last_checks'").fetchone():
                 saved_checks=db.execute("SELECT payload FROM last_checks WHERE channel=?",(channel,)).fetchone()
                 if saved_checks:

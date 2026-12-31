@@ -5,7 +5,7 @@ from datetime import datetime
 from typing import List
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -706,6 +706,12 @@ async def link_connection_campaign(
     if match.get("business_id") and str(match["business_id"]) != str(account.external_account_id):
         raise HTTPException(422, "campaign belongs to a different cabinet")
 
+    # Serialize both campaign creation and relinking with operator confirmations.
+    if db.get_bind().dialect.name == "postgresql":
+        await db.execute(text("LOCK TABLE marketplace_stores IN SHARE ROW EXCLUSIVE MODE"))
+        if (await db.execute(text("SHOW transaction_isolation"))).scalar_one() != "read committed":
+            raise HTTPException(409, "cannot verify campaign binding")
+
     # A campaign already bound to a store: idempotent if it's the same target, a 409 otherwise.
     existing_for_campaign = (await db.execute(
         select(MarketplaceStore).where(
@@ -724,8 +730,14 @@ async def link_connection_campaign(
             raise HTTPException(409, "store is already linked to another campaign")
         if existing_for_campaign is not None and existing_for_campaign.id != store.id:
             raise HTTPException(409, "campaign is already linked to another store")
-        store.external_store_id = campaign_id
-        store.updated_at = datetime.utcnow()
+        # A concurrent confirmation may have committed after the initial read.
+        link_update = update(MarketplaceStore).where(
+            MarketplaceStore.id == store.id,
+            MarketplaceStore.marketplace_account_id == account.id,
+            MarketplaceStore.external_store_id.is_(None) |
+            (MarketplaceStore.external_store_id == campaign_id),
+        ).values(external_store_id=campaign_id, updated_at=datetime.utcnow()).returning(
+            MarketplaceStore.id)
     else:
         if existing_for_campaign is not None:
             raise HTTPException(409, "campaign is already linked to another store")
@@ -738,9 +750,20 @@ async def link_connection_campaign(
         created_store = True
 
     try:
+        if body.store_id:
+            linked = await db.execute(link_update)
+            if linked.scalar_one_or_none() is None:
+                raise HTTPException(409, "store is already linked to another campaign")
         await db.flush()
     except IntegrityError:
         # uq_store_account_external: this campaign is already bound elsewhere in the cabinet.
+        await db.rollback()
+        raise HTTPException(409, "campaign is already linked to another store")
+    duplicate = await db.execute(select(MarketplaceStore.id).where(
+        MarketplaceStore.marketplace == account.marketplace,
+        MarketplaceStore.external_store_id == campaign_id,
+        MarketplaceStore.id != store.id).limit(1))
+    if duplicate.first() is not None:
         await db.rollback()
         raise HTTPException(409, "campaign is already linked to another store")
     store_id = store.id

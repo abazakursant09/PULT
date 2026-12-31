@@ -1,7 +1,7 @@
 'use client'
 
 import Link from 'next/link'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useParams } from 'next/navigation'
 import { api, type ImportConfirmResponse, type ImportPreviewResponse, type StoreRef } from '@/lib/api'
 import { LedgerShell, LedgerFigure } from '@/components/stores/LedgerShell'
@@ -47,6 +47,54 @@ const OVERWRITE_TEXT: Record<string, string> = {
 function typeLabel(t: string | null | undefined): string {
   if (!t) return 'неизвестный тип'
   return IMPORT_TYPE_LABEL[t] ?? t
+}
+
+function ImportScenarios({ storeId, csvBusy, children }: { storeId: string; csvBusy: boolean; children: ReactNode }) {
+  const preview = useRef<HTMLDivElement>(null)
+  const [hasXlsx, setHasXlsx] = useState(false)
+  const [choice, setChoice] = useState<'xlsx' | 'csv'>('xlsx')
+
+  useEffect(() => {
+    // NativeFinancePreview owns the availability request and renders null when unavailable.
+    // Observe only its mount, not the changing report contents.
+    const host = preview.current!
+    const sync = () => setHasXlsx(host.childElementCount > 0)
+    const observer = new MutationObserver(sync)
+    observer.observe(host, { childList: true })
+    sync()
+    return () => observer.disconnect()
+  }, [])
+
+  const showXlsx = !csvBusy && hasXlsx && choice === 'xlsx'
+  // A late availability response must not interrupt a CSV selection already in progress.
+  const keepCsv = () => setChoice('csv')
+
+  return (
+    <>
+      {hasXlsx && (
+        <div role="group" aria-label="Способ загрузки" style={{ display: 'flex', flexWrap: 'wrap', gap: 8, margin: '24px 0 16px' }}>
+          <button type="button" className={showXlsx ? 'l-btn-ink' : 'l-btn'} style={{ flex: '1 1 12rem' }}
+            disabled={csvBusy} aria-pressed={showXlsx} aria-controls="xlsx-preview" onClick={() => setChoice('xlsx')}>
+            Сверка XLSX
+          </button>
+          <button type="button" className={showXlsx ? 'l-btn' : 'l-btn-ink'} style={{ flex: '1 1 12rem' }}
+            disabled={csvBusy} aria-pressed={!showXlsx} aria-controls="csv-import" onClick={keepCsv}>
+            Импорт CSV
+          </button>
+        </div>
+      )}
+      <div id="xlsx-preview" ref={preview} hidden={!showXlsx}>
+        <NativeFinancePreview key={storeId} storeId={storeId} />
+      </div>
+      <section id="csv-import" aria-label="Импорт CSV" hidden={showXlsx}
+        onFocusCapture={keepCsv} onChangeCapture={keepCsv} onClickCapture={keepCsv}
+        onDragEnter={keepCsv} onDropCapture={keepCsv}>
+        <h2 className="l-serif l-h2" style={{ paddingTop: 24 }}>Загрузить CSV</h2>
+        <p className="l-dim" style={{ marginTop: 6 }}>Проверьте один файл и подтвердите импорт данных в магазин.</p>
+        {children}
+      </section>
+    </>
+  )
 }
 
 export default function StoreImportPage() {
@@ -134,7 +182,7 @@ export default function StoreImportPage() {
 
   if (head === 'loading') {
     return (
-      <LedgerShell crumbs={crumbs} title="Загрузить CSV">
+      <LedgerShell crumbs={crumbs} title="Загрузка отчётов">
         <p className="l-dim" role="status" style={{ padding: '24px 0' }}>Загружаем магазин…</p>
       </LedgerShell>
     )
@@ -142,7 +190,7 @@ export default function StoreImportPage() {
 
   if (head === 'blocked' || head === 'failed') {
     return (
-      <LedgerShell crumbs={crumbs} title="Загрузить CSV">
+      <LedgerShell crumbs={crumbs} title="Загрузка отчётов">
         <hr className="l-rule" />
         <p role={head === 'failed' ? 'alert' : undefined} style={{ padding: '26px 0 0', fontSize: 16, maxWidth: '52ch' }}>
           {error || 'Магазин в архиве. Новые файлы не принимаются, пока магазин не восстановлен.'}
@@ -169,7 +217,7 @@ export default function StoreImportPage() {
   const rowsToReplace = preview?.rows_to_replace ?? 0
 
   return (
-    <LedgerShell crumbs={crumbs} title="Загрузить CSV">
+    <LedgerShell crumbs={crumbs} title="Загрузка отчётов">
       <hr className="l-rule" />
       <div style={{ display: 'flex', gap: 10, alignItems: 'baseline', borderLeft: '2px solid var(--text)', padding: '2px 0 2px 14px', marginTop: 20, flexWrap: 'wrap' }}>
         <span className="l-caps l-muted">Магазин</span>
@@ -177,7 +225,7 @@ export default function StoreImportPage() {
         <span className="l-dim">· {marketplaceLabel(mp)}</span>
       </div>
 
-      <NativeFinancePreview key={storeId} storeId={storeId} />
+      <ImportScenarios key={storeId} storeId={storeId} csvBusy={stage === 'uploading' || stage === 'confirming'}>
 
       {/* ── Step 1–2: type hint + file ─────────────────────────────────────── */}
       {(stage === 'pick' || stage === 'uploading') && (
@@ -362,6 +410,7 @@ export default function StoreImportPage() {
           </div>
         </>
       )}
+      </ImportScenarios>
     </LedgerShell>
   )
 }

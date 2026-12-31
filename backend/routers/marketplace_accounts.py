@@ -19,7 +19,7 @@ from __future__ import annotations
 import logging
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -34,6 +34,8 @@ from schemas.marketplace_store import (
     AccountCreate, AccountOut, StoreCreate, StoreOut, StoreStatusUpdate,
 )
 from services.workspace_resolver import WorkspaceMissing, resolve_workspace_id
+from services.store_binding585 import BindingConflict, BindingDenied, confirm_binding
+import re
 
 log = logging.getLogger(__name__)
 router = APIRouter()
@@ -210,6 +212,38 @@ async def list_accounts(
         )
         for a in accounts
     ]
+
+
+@router.post("/marketplace-stores/{store_id}/confirm-binding")
+async def confirm_store_binding(
+    store_id: str, request: Request,
+    db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user),
+):
+    # Do not echo a submitted secret in FastAPI's validation error details.
+    invalid = HTTPException(422, "Проверьте формат кода подтверждения.")
+    if request.headers.get("content-type", "").partition(";")[0].strip().lower() != "application/json":
+        raise invalid
+    try:
+        body = await request.json()
+    except (ValueError, RecursionError):
+        raise invalid from None
+    if (not isinstance(body, dict) or set(body) != {"code"}
+            or not isinstance(body["code"], str)
+            or not re.fullmatch(r"[A-Za-z0-9_-]{32,128}", body["code"])):
+        raise invalid
+    try:
+        await confirm_binding(db, str(user.id), store_id, body["code"])
+        await db.commit()
+    except LookupError:
+        await db.rollback()
+        raise HTTPException(404, "Магазин не найден.") from None
+    except BindingDenied:
+        await db.rollback()
+        raise HTTPException(403, "Подтверждение недоступно.") from None
+    except (BindingConflict, IntegrityError):
+        await db.rollback()
+        raise HTTPException(409, "Не удалось привязать магазин.") from None
+    return {"bound": True}
 
 
 # ── Archive / restore a store ─────────────────────────────────────────────────
