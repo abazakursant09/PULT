@@ -130,28 +130,35 @@ def _ozon_windows(books, store, expected):
         reports.append((sheet,None,month))
     binding.require_match()
     windows = set()
+    bookings = []
     for sheet,hit,month in reports:
         if month:
             windows.add(_single([period.span(month)],market,expected))
             continue
         start,cols = hit
+        dimensions = ozon.booking_dimensions(sheet.rows[start][1])
         try:
             _, bounds = ozon._coverage(sheet.rows[:start],monthly=False)
-            if not bounds or any(norm(v).startswith("фильтр") for _,row in sheet.rows[:start] for v in row.values()):
-                raise IntakePeriodError("intake_period_unproven",market,expected)
-            lo,hi = bounds
-            for _, row in sheet.rows[start+1:]:
-                if not any(row.get(cols[k]) not in (None,"") for k in (ozon._GROUP,ozon._KIND)):
-                    continue
+        except ReportError:
+            raise IntakePeriodError("intake_period_unproven",market,expected) from None
+        if not bounds or any(norm(v).startswith("фильтр") for _,row in sheet.rows[:start] for v in row.values()):
+            raise IntakePeriodError("intake_period_unproven",market,expected)
+        lo,hi = bounds
+        for _, row in sheet.rows[start+1:]:
+            if not any(row.get(cols[k]) not in (None,"") for k in (ozon._GROUP,ozon._KIND)):
+                continue
+            try:
                 raw_day = row.get(cols[ozon._BOOKED])
                 if isinstance(raw_day,Decimal) and sheet.date_epoch is not None:
                     raw_day = sheet.source_date(raw_day)
                 day = ozon._booking_day(raw_day)
-                if not day or not lo <= day <= hi:
-                    raise IntakePeriodError("intake_period_unproven",market,expected)
-        except ReportError:
-            raise IntakePeriodError("intake_period_unproven",market,expected) from None
+            except ReportError:
+                raise IntakePeriodError("intake_period_unproven",market,expected) from None
+            if not day or not lo <= day <= hi:
+                raise IntakePeriodError("intake_period_unproven",market,expected)
+            bookings.append(ozon.booking_key(row, cols, day, dimensions))
         windows.add(lo.isoformat()+"/"+hi.isoformat())
+    ozon.check_bookings(bookings)
     return windows
 
 

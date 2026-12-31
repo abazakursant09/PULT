@@ -142,6 +142,57 @@ def _booking_day(value: Cell) -> date | None:
     return day
 
 
+def booking_dimensions(header: Row) -> tuple[int | None, ...]:
+    """Optional source identifiers, independent of column order."""
+    dimensions = []
+    for names in ({"sku", "sku ozon"}, {"номер отправления", "отправление"},
+                  {"тип идентификатора начисления", "тип id начисления"},
+                  {"id кампании", "идентификатор кампании"}, {"номер заказа"},
+                  {"id операции", "идентификатор операции"}):
+        hits = [col for col, value in header.items() if norm(value) in names]
+        if len(hits) > 1:
+            raise ReportError("Неоднозначные идентификаторы начислений Ozon.")
+        dimensions.append(hits[0] if hits else None)
+    return tuple(dimensions)
+
+
+def booking_key(row, cols, day, dimensions):
+    # A shipment can carry several services. Neither an amount, quantity nor
+    # display name proves a second operation when the identifiers coincide.
+    def optional(col):
+        value = row.get(col)
+        return None if value in (None, "") else identifier(value)
+
+    sku, shipment, ref_type, campaign, order, operation = dimensions
+    return (day, norm(row.get(cols[_GROUP])), norm(row.get(cols[_KIND])),
+            optional(cols[_ID]), optional(sku), optional(shipment),
+            norm(row.get(ref_type)) or None, optional(campaign), optional(order), optional(operation))
+
+
+def check_bookings(keys):
+    """A split needs a differing identifier present on both rows.
+
+    Compare projections by column presence, not all pairs of rows. Most reports
+    have a single layout; at most seven identifier columns can be absent.
+    """
+    error = "Не удалось различить начисления Ozon. Проверьте повторяющиеся строки отчёта."
+    layouts = {}
+    for key in keys:
+        mask = tuple(i for i, value in enumerate(key) if value is not None)
+        group = layouts.setdefault(mask, set())
+        if key in group:
+            raise ReportError(error)
+        group.add(key)
+    for mask, group in layouts.items():
+        for other, rows in layouts.items():
+            if mask >= other:
+                continue
+            shared = sorted(set(mask).intersection(other))
+            projected = {tuple(key[i] for i in shared) for key in group}
+            if any(tuple(key[i] for i in shared) in projected for key in rows):
+                raise ReportError(error)
+
+
 def reconcile_accruals(sheet: Sheet) -> Reconciliation | None:
     hit = single_header(sheet, (_ID, _BOOKED, _GROUP, _KIND))
     if hit is None:

@@ -43,6 +43,10 @@ async def seed():
             db.add(Workspace(id=i,owner_user_id=uid))
             if pg570:await db.flush()
         for m,s,*_ in bundles:
+            if os.getenv('CASE572')=='start588':
+                continue
+            if os.getenv('CASE572')=='binding586' and m=='ozon':
+                continue  # reserve the synthetic external ID for the new store
             db.add(MarketplaceAccount(id=m,marketplace=m,workspace_id='seller',identity_status='verified',external_account_id='acct-'+m,label='Тест'))
             if pg570:await db.flush()
             db.add(MarketplaceStore(id=m,marketplace=m,marketplace_account_id=m,store_key='primary' if m!='yandex' else 'ym',external_store_id=s,label='Учебный магазин'))
@@ -1681,6 +1685,16 @@ with TemporaryDirectory() as tmp:
         if os.getenv('PULSE_HOME'):
             from test_owner_pulse import reports
             try:
+                if os.getenv('CASE572')=='start588':
+                    from start588 import exercise
+                    assert pg570
+                    login('other')
+                    try:
+                        exercise(page,host,calendar_users['other'],upload,out)
+                    except Exception:
+                        page.screenshot(path=out/'start588-diagnostic.png')
+                        raise
+                    raise SystemExit(0)
                 if os.getenv('SELLER73')=='solo':
                     from solo73 import solo73
                     from sqlalchemy import select
@@ -1695,6 +1709,36 @@ with TemporaryDirectory() as tmp:
                             store.external_store_id='7100'
                             await db.commit()
                     login('other')
+                    if os.getenv('CASE572')=='binding586':
+                        import hashlib, time as clock586
+                        from unittest.mock import patch
+                        assert pg570
+                        def redeem586():
+                            store_id=page.url.rstrip('/').split('/')[-2]
+                            field=page.get_by_label('Одноразовый код Пульта')
+                            button=page.get_by_role('button',name='Подтвердить магазин',exact=True)
+                            code=secrets.token_urlsafe(32)
+                            grant=dict(owner_user_id=calendar_users['other'],store_id=store_id,
+                                marketplace='ozon',external_store_id='7100',external_account_id='synthetic-other',
+                                code_sha256=hashlib.sha256(code.encode()).hexdigest(),
+                                expires_at=int(clock586.time())+600)
+                            with patch.dict(os.environ,STORE_BINDINGS_585_JSON=json.dumps([grant])):
+                                for value,status in [(secrets.token_urlsafe(32),403),(code,200)]:
+                                    field.fill(value)
+                                    with page.expect_response(lambda r:r.url.endswith('/confirm-binding')) as response:
+                                        button.click()
+                                    assert response.value.status==status,response.value.status
+                                    if status==403:
+                                        page.get_by_text('Привязку не удалось подтвердить.',exact=False).wait_for()
+                                        assert field.input_value()==''
+                                        shot('rejected586','[data-binding74]')
+                                page.locator('[data-binding74]').wait_for(state='detached')
+                                box.wait_for()
+                                shot('confirmed586','section[aria-label="Предпросмотр финансовых отчётов XLSX"]')
+                            print('PASS 586 rejected, confirmed via UI',flush=True)
+                        solo73(page,host,box,upload,shot,login,logout,redeem586)
+                        print('PASS 586 decision and re-login',flush=True)
+                        raise SystemExit(0)
                     solo73(page,host,box,upload,shot,login,logout,lambda:client.portal.call(fixture_identity))
                     print('PASS solo73',flush=True)
                     raise SystemExit(0)
@@ -1707,7 +1751,11 @@ with TemporaryDirectory() as tmp:
                 login()
                 box.wait_for()
                 if pg570:
-                    if os.getenv('CASE572')=='markets':
+                    if os.getenv('CASE572')=='docs587':
+                        from docs587 import verify
+                    elif os.getenv('CASE572')=='owner587':
+                        from owner587 import verify
+                    elif os.getenv('CASE572')=='markets':
                         from markets572 import verify
                     elif os.getenv('CASE572')=='offline':
                         from offline572 import verify

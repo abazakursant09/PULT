@@ -46,7 +46,10 @@ def solo73(page, host, box, upload, shot, login, logout, bind):
     upload([june, docs[0]], '')
     expect(box.locator('[data-auto73="true"]')).to_be_visible()
     home()
-    panel.locator('[data-view62="21"]').click()
+    if panel.locator('[data-owner208]').count():
+        panel.get_by_label('Подробный разбор').select_option(value='21')
+    else:
+        panel.locator('[data-view62="21"]').click()
     for index, cost in enumerate(('150', '180')):
         panel.locator('[data-option62]').nth(index).click()
         panel.get_by_label('Себестоимость за штуку', exact=True).fill(cost)
@@ -59,7 +62,7 @@ def solo73(page, host, box, upload, shot, login, logout, bind):
     box.wait_for()
     upload(docs, '')
     home()
-    panel.get_by_role('button',name='Приоритеты по деньгам',exact=True).click()
+    panel.get_by_label('Подробный разбор').select_option(label='Приоритеты по деньгам')
     shot('priority','[data-money62]')
     print('PRIORITY',panel.inner_text()[-950:],flush=True)
     assert 'Риск:' in panel.inner_text() and 'Выгода:' in panel.inner_text()

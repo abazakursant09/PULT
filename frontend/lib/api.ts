@@ -1772,6 +1772,10 @@ export const api = {
   // A cabinet is the seller's marketplace login; a store is what a CSV lands in. No API key is
   // involved anywhere here — that is the connections API, a different thing entirely.
   marketplaceAccounts: {
+    confirmBinding: (storeId: string, code: string) =>
+      req<unknown>(`/api/marketplace-stores/${encodeURIComponent(storeId)}/confirm-binding`, {
+        method: 'POST', body: JSON.stringify({ code }),
+      }),
     // include_stores is opt-in on the backend: without it `stores` comes back null, not empty.
     list: (includeStores = false) =>
       req<MarketplaceAccountOut[]>(

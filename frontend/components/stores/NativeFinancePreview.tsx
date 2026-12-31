@@ -1,6 +1,7 @@
 'use client'
 
 import {useEffect, useRef, useState} from 'react'
+import {ConfirmStore586} from './ConfirmStore586'
 import {ReportChecks} from './ReportChecks'
 import {Statement} from './AccrualStatement'
 import {DeliveryWatch} from './DeliveryWatch'
@@ -203,13 +204,16 @@ export default function NativeFinancePreview({storeId}: {storeId:string}) {
     <h2 className="l-serif">Что съедает прибыль</h2>
     {available.needsBinding ? <div data-binding74="required">
       <h3>Сначала подтвердите ID магазина</h3>
-      <p role="status">В Пульте нет подтверждённого ID этого магазина на площадке. Сверка пока недоступна.</p>
+      <p>Чтобы не смешать отчёты разных магазинов, подтвердите привязку перед загрузкой XLSX.</p>
+      <ConfirmStore586 key={storeId} storeId={storeId}/>
+      <details><summary>Как получить код, если его нет?</summary>
       <ol>
         <li>Откройте кабинет продавца на площадке, выберите нужный магазин и найдите его ID в сведениях о магазине. Если ID не виден, уточните его у поддержки площадки.</li>
         <li>{available.bindingHint || 'Обратитесь в поддержку Пульта для проверки и настройки ID магазина.'} Укажите площадку, название магазина в Пульте и ID из кабинета продавца. Пароли и ключи не нужны.</li>
-        <li>Когда поддержка подтвердит привязку, вернитесь на эту страницу импорта и обновите её. Если проверка пройдёт, появится выбор файлов XLSX.</li>
+        <li>После проверки введите полученный код выше. Если магазин уже привязан, обновите страницу.</li>
       </ol>
       <p className="l-dim">ID из отчёта можно сверить с уже подтверждённым ID, но нельзя использовать для привязки.</p>
+      </details>
       <a href="/dashboard/stores">Выбрать другой магазин</a>
     </div> : <>
     <p className="l-dim">Загрузите исходные XLSX выбранного магазина. Это сверка, а не импорт: она не меняет данные магазина.</p>
