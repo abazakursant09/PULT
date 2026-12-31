@@ -251,8 +251,15 @@ def overview(filename,shops,uid):
     out=[]
     scopes={}
     with closing(sqlite3.connect(path.as_uri()+'?mode=ro',uri=True,timeout=1)) as db:
-        for key,label,market,external in shops:
-            channel=sha256(json.dumps((uid,key,market,external),sort_keys=True).encode()).hexdigest()
+        for shop in shops:
+            # Existing four-field callers supply a real XLSX store ID. The
+            # dashboard can additionally supply a history-only cabinet binding.
+            if len(shop) == 4:
+                key,label,market,external = shop
+                identity = external
+            else:
+                key,label,market,external,identity = shop
+            channel=sha256(json.dumps((uid,key,market,identity),sort_keys=True).encode()).hexdigest()
             data=digest(db,channel)
             if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='last_checks'").fetchone():
                 saved_checks=db.execute("SELECT payload FROM last_checks WHERE channel=?",(channel,)).fetchone()
@@ -269,14 +276,14 @@ def overview(filename,shops,uid):
                             data['insightPeriods']=check['periods']
             if data:
                 refunds=data.pop('returns219',None)
-                if refunds and not data.get('insightPeriods'):
+                if external and refunds and not data.get('insightPeriods'):
                     from .returns219 import project as returns_project, lookup
                     from .follow223 import previous
                     proofs=lookup(db,channel)
                     prior=previous(db,channel,check['periods'],proofs,market,external)
                     data['returns219']=returns_project(refunds,proofs,market,external,prior)
                 from .receipt216 import report as receipts216
-                data['receipts216']=receipts216(db,channel,market,external)
+                data['receipts216']=receipts216(db,channel,market,external) if external else []
                 if data['receipts216']:
                     from .recovery217 import attach
                     attach(db,channel,market,external,data['receipts216'],
@@ -322,21 +329,22 @@ def overview(filename,shops,uid):
                 from .buy208 import enrich
                 from .demand209 import restore
                 from .planning210 import prepare, project
-                proof=prepare(db,channel,market,external,portfolio) if portfolio else None
+                proof=prepare(db,channel,market,external,portfolio) if external and portfolio else None
                 restore(db,channel,portfolio,data.get('revision'))
                 enrich(data, data.get('memory') or {})
                 from .procurement225 import load as purchase_plans
-                scopes[channel]=(market,external,data.get('revision'))
-                plans=purchase_plans(db,channel,data.get('revision'),market,external)
-                if plans:
-                    data['purchase225']=plans
-                if portfolio:
-                    data['calendar210']=project(db,channel,market,external,portfolio,proof)
+                if external:
+                    scopes[channel]=(market,external,data.get('revision'))
+                    plans=purchase_plans(db,channel,data.get('revision'),market,external)
+                    if plans:
+                        data['purchase225']=plans
+                    if portfolio:
+                        data['calendar210']=project(db,channel,market,external,portfolio,proof)
             if data and (data.get('purchase225') or data['lines'] or data['suggestions'] or data.get('profitBasis') or data.get('partial') or data.get('analysisPair') or data.get('losses218') or data.get('receipts216') or data.get('returns219')
                          or any(r['status']=='ok' for group in ('insights','signals') for r in data.get(group,{}).values())):
                 out.append(dict(id=key,label=label,market=market,
                                 costScope=sha256(('cost-v1:'+channel).encode()).hexdigest(),**data))
-        if out:
+        if out and scopes:
             from .center227 import overview as center
             plan=center(db,uid,scopes)
             if plan is not None:
@@ -350,19 +358,13 @@ def overview(filename,shops,uid):
 async def dashboard(db,user):
     from config import settings
     from starlette.concurrency import run_in_threadpool
-    from sqlalchemy import select
-    from models.workspace import Workspace
-    from models.marketplace_account import MarketplaceAccount as Account
-    from models.marketplace_store import MarketplaceStore as Store
+    from finance569.principal import owned_history_stores570
     from .report_preview import is_canonical_store_id
     path=settings.native_finance_history_path
     if not (settings.native_finance_preview_enabled and path):
         return None
-    query=(select(Store.id,Store.label,Store.marketplace,Store.external_store_id)
-           .join(Account,Account.id==Store.marketplace_account_id)
-           .join(Workspace,Workspace.id==Account.workspace_id)
-           .where(Workspace.owner_user_id==str(user.id),Store.status=='active'))
-    shops=[tuple(s) for s in (await db.execute(query)).all() if is_canonical_store_id(s[3])]
+    shops=[row for row in await owned_history_stores570(db, str(user.id))
+           if row[3] is None or is_canonical_store_id(row[3])]
     try:
         return await run_in_threadpool(overview,path,shops,str(user.id)) or None
     except (OSError,ValueError,TypeError,KeyError,IndexError,sqlite3.Error):

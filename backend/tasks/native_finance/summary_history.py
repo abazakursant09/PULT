@@ -9,6 +9,13 @@ from . import owner_watch, owner_pulse
 
 
 def history(filename, identity, view=None, files=(), change=None):
+    rows, _ = _history_with_revision(filename, identity, view, files, change)
+    return rows
+
+
+def _history_with_revision(filename, identity, view, files, change=None):
+    # A repeated upload can match an older row, not necessarily rows[0].
+    revision = None
     if not filename or not Path(filename).is_absolute() or not all(identity):
         raise ValueError("history unavailable")
     def digest(obj):
@@ -73,7 +80,7 @@ def history(filename, identity, view=None, files=(), change=None):
             pulse=owner_pulse.digest(db,channel)
             if pulse:
                 rows[0]['pulse']=pulse
-        return rows
+        return rows, revision
 
 
 async def history_fields(filename, identity, view=None, files=()):
@@ -81,10 +88,10 @@ async def history_fields(filename, identity, view=None, files=()):
     if not filename:
         return {}
     try:
-        result=dict(history=await run_in_threadpool(history,filename,identity,view,files))
-        if view:
-            result['historyRevision']=sha256(json.dumps([sorted(view['intake']['periods']),
-                sorted({sha256(f).hexdigest() for f in files})],sort_keys=True).encode()).hexdigest()
+        rows, revision = await run_in_threadpool(_history_with_revision, filename, identity, view, files)
+        result = dict(history=rows)
+        if revision is not None:
+            result['historyRevision'] = revision
         return result
     except (OSError, sqlite3.Error, ValueError, KeyError, TypeError, IndexError):
         return dict(historyUnavailable=True)
