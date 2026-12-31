@@ -18,6 +18,11 @@ COPY . .
 ARG NEXT_PUBLIC_API_URL=http://localhost:8000
 ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL
 
+# Public build-time switch only. Opt in with 1 only when the matching
+# backend runs with FINANCE_HISTORY_PG_ENABLED=true. Default: local history.
+ARG NEXT_PUBLIC_FINANCE_HISTORY=0
+ENV NEXT_PUBLIC_FINANCE_HISTORY=$NEXT_PUBLIC_FINANCE_HISTORY
+
 # SECURITY-2D-3C3 — run as the image-native non-root `node` user (UID/GID 1000). The build runs as root so
 # .next/server + .next/static + node_modules stay root-owned/read-only; only .next/cache is made writable
 # for the runtime (next start's fetch/ISR cache). Only .next/cache is re-owned — never /app or the whole

@@ -1,0 +1,138 @@
+from test_mass87 import full87
+
+def verify(first,browser,bridge,host,secret,upload,shot,out):
+    def home(tab):
+        tab.locator('[data-money62]').wait_for(timeout=45000)
+        tab.wait_for_function("()=>typeof window.flush369==='function'")
+        tab.evaluate('()=>window.flush369()')
+        assert tab.evaluate("()=>!('__history369' in window)")
+    def view(tab,number):
+        panel=tab.locator('[data-money62]')
+        panel.get_by_label('Магазин для сравнения').select_option(label='Ozon · Учебный магазин')
+        panel.get_by_label('Подробный разбор').select_option(value=str(number))
+    def login(user):
+        tab=browser.new_context(viewport=dict(width=1360,height=920),service_workers='block').new_page()
+        tab.route('**/*',bridge)
+        tab.goto(host+'/login?from=/dashboard')
+        tab.locator('#login-email').fill(user+'@example.com')
+        tab.locator('#login-password').fill(secret)
+        tab.locator('button[type=submit]').first.click()
+        tab.wait_for_url(host+'/dashboard')
+        return tab
+    def save(tab,n):
+        form=tab.locator('[data-profit239]')
+        for field,amount in zip(form.locator('input').all(),['10000','20000',str(n)]):
+            field.fill(amount)
+        form.get_by_role('button',name='Пересчитать прибыль').click()
+        tab.evaluate('()=>window.flush369()')
+    def owner(tab,n):
+        tab.wait_for_function("v=>Object.entries(localStorage).some(([k,s])=>k.startsWith('owner239:')&&JSON.parse(s)[2]===v)",arg=str(n),timeout=35000)
+
+    upload(full87('ozon',following=True),'')
+    first.goto(host+'/dashboard')
+    home(first)
+    view(first,89)
+    field=first.locator('[data-input82]')
+    if field.get_attribute('open') is None:field.locator('summary').click()
+    field.get_by_label('Себестоимость SKU',exact=True).fill('50')
+    field.get_by_label('Расходы вне XLSX',exact=True).fill('1')
+    field.get_by_label('Период цены').select_option(value='')
+    field.get_by_role('checkbox').check()
+    field.get_by_role('button',name='Заменить расходы для всех').click()
+    first.evaluate('()=>window.flush369()')
+    view(first,143)
+    first.locator('[data-profit239]').wait_for()
+    # A previous browser-only installation: save costs and an outdated copy of
+    # the already confirmed purchase price. Server must win for existing keys.
+    first.evaluate("""async()=>{
+        const key=Object.keys(localStorage).find(k=>k.startsWith('cost82:'))
+        const [scope,market,shop]=JSON.parse(key.slice(7))
+        const owner='owner239:'+JSON.stringify([scope,market,shop,'2026-09-01/2026-09-30'])
+        const db=await new Promise((resolve,reject)=>{
+          const r=indexedDB.open('native-finance-509',1)
+          r.onupgradeneeded=()=>{
+            r.result.createObjectStore('shops')
+            r.result.createObjectStore('entries',{keyPath:'key'}).createIndex('scope','scope')
+          }
+          r.onsuccess=()=>resolve(r.result)
+          r.onerror=()=>reject(r.error)
+        })
+        const tx=db.transaction(['shops','entries'],'readwrite')
+        tx.objectStore('shops').put(JSON.stringify([market,shop]),scope)
+        const rows=tx.objectStore('entries')
+        rows.put({key:owner,scope,value:JSON.stringify(['10000','20000','3000']),rev:1})
+        rows.put({key,scope,value:localStorage[key].replace('50','49'),rev:1})
+        await new Promise((ok,no)=>{tx.oncomplete=ok;tx.onabort=no})
+        db.close()
+    }""")
+    def transfer(added,skipped):
+        first.locator('[data-sync570] summary').click()
+        first.get_by_text('Перенести из браузера',exact=True).click()
+        first.get_by_text(f'Добавлено: {added} · пропущено: {skipped} · ошибок: 0',exact=False).first.wait_for(timeout=15000)
+        shot('transfer571-'+str(added),'[data-sync570]')
+        with first.expect_navigation():
+            first.get_by_text('Открыть обновлённую историю',exact=True).click()
+        home(first)
+    transfer(1,1)
+    owner(first,3000)
+    view(first,143)
+    button=first.get_by_text('Подтвердить расходы и пересчитать прибыль',exact=True)
+    button.wait_for(timeout=9000)
+    shot('review571','[data-profit239]')
+    button.click()
+    first.evaluate('()=>window.flush369()')
+    first.wait_for_function("()=>document.querySelector('[data-detail62]').innerText.replace(/\\s/g,'').includes('706320,00')")
+    shot('initial','[data-profit239]')
+    print('PASS 570 XLSX',flush=True)
+    b=login('seller')
+    home(b)
+    owner(b,3000)
+    print('PASS second profile',flush=True)
+    save(first,3001)
+    owner(b,3001)
+    transfer(0,2)
+    owner(first,3001)
+    view(first,143)
+    print('PASS 571 browser transfer and retry',flush=True)
+    b.locator('[data-money62]').scroll_into_view_if_needed()
+    b.screenshot(path=out/'pg571-sync.png')
+    print('PASS automatic sync',flush=True)
+    view(b,143)
+    f=b.locator('[data-profit239]')
+    f.locator('[name=cost2]').fill('3002')
+    save(first,3003)
+    b.get_by_text('История на сервере обновилась.',exact=False).wait_for(timeout=18000)
+    assert f.locator('[name=cost2]').input_value()=='3002'
+    b.locator('[data-sync570]').scroll_into_view_if_needed()
+    b.screenshot(path=out/'pg571-warning.png')
+    with b.expect_response(lambda r:r.url.endswith('/finance-history') and r.request.method=='POST') as event:
+        f.get_by_role('button',name='Пересчитать прибыль').click()
+    assert event.value.status==409
+    print('PASS stale conflict',flush=True)
+    b.reload()
+    home(b)
+    owner(b,3003)
+    b.locator('[data-sync570] summary').click()
+    button=b.get_by_text('Восстановить версию 2',exact=True)
+    button.click()
+    b.locator('[data-sync570]').scroll_into_view_if_needed()
+    b.screenshot(path=out/'pg571-versions.png')
+    with b.expect_navigation():
+        b.get_by_text('Подтвердить восстановление',exact=True).click()
+    home(b)
+    owner(b,3000)
+    owner(first,3000)
+    b.locator('[data-sync570] summary').click()
+    b.get_by_text('Версия 5 ·',exact=False).first.wait_for()
+    b.locator('[data-sync570]').scroll_into_view_if_needed()
+    b.screenshot(path=out/'pg571-restored.png')
+    print('PASS restore as 5',flush=True)
+    other=login('other')
+    assert other.evaluate("async()=>JSON.stringify(await (await fetch('/api/finance-history')).json())")== '{}'
+    b.goto(host+'/dashboard/account')
+    b.get_by_text('Выйти из аккаунта',exact=True).click()
+    b.wait_for_url('**/login')
+    assert b.evaluate("async()=>(await fetch('/api/finance-history')).status")==401
+    print('PASS isolated owner and logout',flush=True)
+    browser.close()
+
