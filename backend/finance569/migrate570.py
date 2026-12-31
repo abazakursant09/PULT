@@ -2,13 +2,13 @@
 import asyncio
 import sqlite3
 from contextlib import closing
-from hashlib import sha256
 from pathlib import Path
 
 from sqlalchemy import text
 
+from .archive209 import canonical_key
 from .check570 import check570, scopes570
-from .pg570 import put570, snapshot570
+from .pg570 import _resolve, put570, snapshot570
 from .session369 import Session369
 
 
@@ -45,7 +45,11 @@ class _Reader:
                 if type(number) is not int or number != len(history) + 1 or number > rev:
                     raise ValueError('Некорректная версия истории SQLite.')
                 history.append(self._verified(source, key, bound, number, number))
-            values[key] = history
+            # Verify SQLite proofs with the exact source bytes before conversion.
+            identity = canonical_key(key)
+            if identity in values:
+                raise ValueError('Конфликт ключей финансовой истории SQLite.')
+            values[identity] = history
         return values
 
 
@@ -88,17 +92,8 @@ async def migrate570(db, path, uid, shops) -> int:
             continue
         # Match put570's transaction lock. Its retry logic cannot distinguish
         # a concurrent creation with the same first value from our own insert.
-        digest = sha256(key.encode()).digest()
-        lock = int.from_bytes(digest[:8], 'big', signed=True)
-        await db.execute(text("SELECT pg_advisory_xact_lock(CAST(:lock AS bigint))"),
-                         {'lock': lock})
-        params = dict(uid=uid, scope=check570(uid, shops, key, history[0]),
-                      digest=digest.hex(), key=key)
-        found = await db.execute(text("""
-            SELECT 1 FROM finance_history570
-            WHERE uid=:uid AND scope=:scope AND digest=:digest LIMIT 1
-        """), params)
-        if found.first() is not None:
+        params, found = await _resolve(db, uid, shops, key, lock=True)
+        if found:
             continue
         for expected, value in enumerate(history):
             saved = await put570(db, uid, shops, key, value, expected=expected)

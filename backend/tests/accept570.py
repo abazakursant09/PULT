@@ -4,7 +4,7 @@ import json
 from uuid import uuid4
 
 from hashlib import sha256
-from finance569.pg570 import init570, put570, restore570, snapshot570, versions570
+from finance569.pg570 import init570, put570, restore570, revisions570, snapshot570, versions570
 
 
 async def verify570(factory):
@@ -29,22 +29,23 @@ async def verify570(factory):
         channel = sha256(json.dumps([uid, *shops[0]]).encode()).hexdigest()
         scope = sha256(("cost-v1:" + channel).encode()).hexdigest()
         return "owner239:" + json.dumps([scope, "ozon", shops[0][0], "2026-05-01/2026-05-31"],
-                                        separators=(",", ":"))
+                                        ensure_ascii=False, separators=(",", ":"))
 
     key, second = key_for(owner), key_for(other)
+    legacy = "owner239:" + json.dumps(json.loads(key.partition(":")[2]))
     args = owner, shops, key
     values = [f'["{n}","120,50","15"]' for n in (0, 10, 20, 30, 40)]
 
     async def race(expected, choices):
         ready = asyncio.Event()
 
-        async def writer(value):
+        async def writer(alias, value):
             async with factory() as db:
                 async with db.begin():
                     await ready.wait()
-                    return await put570(db, *args, value, expected)
+                    return await put570(db, owner, shops, alias, value, expected)
 
-        tasks = [asyncio.create_task(writer(v)) for v in choices]
+        tasks = [asyncio.create_task(writer(alias, v)) for alias, v in zip((key, legacy), choices, strict=True)]
         await asyncio.sleep(0)
         ready.set()
         results = await asyncio.gather(*tasks, return_exceptions=True)
@@ -85,5 +86,7 @@ async def verify570(factory):
     await call(init570)
     history = [dict(value=v, revision=i) for i, v in enumerate([first, latest, first], 1)]
     assert await call(versions570, *args) == history
+    assert await call(versions570, owner, shops, legacy) == history
+    assert await call(revisions570, owner, shops) == {key: 3}
     assert await call(snapshot570, owner, shops) == {key: history[-1]}
     assert await call(snapshot570, other, shops) == {second: dict(value=values[4], revision=1)}

@@ -14,7 +14,9 @@ async def verify575(factory):
     uid = f"synthetic575-{uuid4().hex}"
     shops = [("synthetic", "ozon", "7100")]
     scope, = scopes570(uid, shops)
-    key = "owner239:" + json.dumps([scope, "ozon", "synthetic", "2024-01-01/2024-01-01"])
+    parts = [scope, "ozon", "synthetic", "2024-01-01/2024-01-01"]
+    key = "owner239:" + json.dumps(parts, ensure_ascii=False, separators=(",", ":"))
+    legacy = "owner239:" + json.dumps(parts)
     values = [f'["{n}","0","0"]' for n in range(1, 5)]
     history = []
 
@@ -24,12 +26,14 @@ async def verify575(factory):
         async def healthy():
             assert await snapshot570(*args) == {key: history[-1]}
             assert await versions570(*args, key) == history
+            assert await versions570(*args, legacy) == history
             assert await revisions570(*args) == {key: len(history)}
 
         async def rejected(case):
             for fn, extra in (
                 (snapshot570, ()),
                 (versions570, (key,)),
+                (versions570, (legacy,)),
                 (restore570, (key, 1, 3)),
                 (put570, (key, values[3], 3)),
                 (revisions570, ()),
@@ -44,7 +48,7 @@ async def verify575(factory):
         try:
             await init570(db)
             for expected, value in enumerate(values[:3]):
-                revision = await put570(*args, key, value, expected)
+                revision = await put570(*args, legacy, value, expected)
                 assert revision == expected + 1
                 history.append(dict(value=value, revision=revision))
             await healthy()
@@ -78,7 +82,7 @@ async def verify575(factory):
                 await point.rollback()
             await healthy()
 
-            restored = await restore570(*args, key, 1, 3)
+            restored = await restore570(*args, legacy, 1, 3)
             assert restored == 4
             history.append(dict(value=values[0], revision=4))
             saved = await put570(*args, key, values[3], 4)

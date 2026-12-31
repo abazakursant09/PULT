@@ -1,8 +1,11 @@
+import asyncio
+
 from test_procurement225 import sample as conditions,register,overview,sqlite3,closing,sha256,json
 from test_returns219 import MARKETS,history,read
 from test_price226 import sample
 from tasks.native_finance.buy226 import apply_prices
 from tasks.native_finance.price226 import parse
+from tasks.native_finance.summary_history import history_fields
 from tasks.native_finance.xlsx import read_xlsx
 from base64 import b64decode
 
@@ -41,6 +44,20 @@ def seed226(path,owner,*,wb_reports=None):
         with closing(sqlite3.connect(path)) as db,db:
             register(db,key,revision,[entry])
     return shops
+
+
+def test_pricebook_replacement_keeps_history_revision(tmp_path):
+    path = str(tmp_path / 'history.sqlite')
+    identity = ('buyer', 'wildberries', 'wildberries', '7100')
+    reports = MARKETS['wildberries']()
+    for price in (105, 103):
+        files = reports + [pricebook(price)]
+        result = asyncio.run(history_fields(path, identity, read('wildberries', files), files))
+        saved, = result['history']
+        assert result['historyRevision'] == saved['revision']
+    reopened = asyncio.run(history_fields(path, identity))
+    assert 'historyRevision' not in reopened
+    assert [row['revision'] for row in reopened['history']] == [result['historyRevision']]
 
 
 def test_purchase(tmp_path):
