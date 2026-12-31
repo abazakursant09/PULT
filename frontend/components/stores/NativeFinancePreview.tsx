@@ -205,7 +205,7 @@ export default function NativeFinancePreview({storeId}: {storeId:string}) {
     {available.needsBinding ? <div data-binding74="required">
       <h3>Сначала подтвердите ID магазина</h3>
       <p>Чтобы не смешать отчёты разных магазинов, подтвердите привязку перед загрузкой XLSX.</p>
-      <ConfirmStore586 key={storeId} storeId={storeId}/>
+      <ConfirmStore586 key={storeId} storeId={storeId} onReady={value=>setAvailable({...value,store:storeId})}/>
       <details><summary>Как получить код, если его нет?</summary>
       <ol>
         <li>Откройте кабинет продавца на площадке, выберите нужный магазин и найдите его ID в сведениях о магазине. Если ID не виден, уточните его у поддержки площадки.</li>

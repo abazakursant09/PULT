@@ -49,7 +49,7 @@ function typeLabel(t: string | null | undefined): string {
   return IMPORT_TYPE_LABEL[t] ?? t
 }
 
-function ImportScenarios({ storeId, children }: { storeId: string; children: ReactNode }) {
+function ImportScenarios({ storeId, csvBusy, children }: { storeId: string; csvBusy: boolean; children: ReactNode }) {
   const preview = useRef<HTMLDivElement>(null)
   const [hasXlsx, setHasXlsx] = useState(false)
   const [choice, setChoice] = useState<'xlsx' | 'csv'>('xlsx')
@@ -65,7 +65,7 @@ function ImportScenarios({ storeId, children }: { storeId: string; children: Rea
     return () => observer.disconnect()
   }, [])
 
-  const showXlsx = hasXlsx && choice === 'xlsx'
+  const showXlsx = !csvBusy && hasXlsx && choice === 'xlsx'
   // A late availability response must not interrupt a CSV selection already in progress.
   const keepCsv = () => setChoice('csv')
 
@@ -74,11 +74,11 @@ function ImportScenarios({ storeId, children }: { storeId: string; children: Rea
       {hasXlsx && (
         <div role="group" aria-label="Способ загрузки" style={{ display: 'flex', flexWrap: 'wrap', gap: 8, margin: '24px 0 16px' }}>
           <button type="button" className={showXlsx ? 'l-btn-ink' : 'l-btn'} style={{ flex: '1 1 12rem' }}
-            aria-pressed={showXlsx} aria-controls="xlsx-preview" onClick={() => setChoice('xlsx')}>
+            disabled={csvBusy} aria-pressed={showXlsx} aria-controls="xlsx-preview" onClick={() => setChoice('xlsx')}>
             Сверка XLSX
           </button>
           <button type="button" className={showXlsx ? 'l-btn' : 'l-btn-ink'} style={{ flex: '1 1 12rem' }}
-            aria-pressed={!showXlsx} aria-controls="csv-import" onClick={keepCsv}>
+            disabled={csvBusy} aria-pressed={!showXlsx} aria-controls="csv-import" onClick={keepCsv}>
             Импорт CSV
           </button>
         </div>
@@ -87,7 +87,8 @@ function ImportScenarios({ storeId, children }: { storeId: string; children: Rea
         <NativeFinancePreview key={storeId} storeId={storeId} />
       </div>
       <section id="csv-import" aria-label="Импорт CSV" hidden={showXlsx}
-        onFocusCapture={keepCsv} onChangeCapture={keepCsv} onDragEnter={keepCsv}>
+        onFocusCapture={keepCsv} onChangeCapture={keepCsv} onClickCapture={keepCsv}
+        onDragEnter={keepCsv} onDropCapture={keepCsv}>
         <h2 className="l-serif l-h2" style={{ paddingTop: 24 }}>Загрузить CSV</h2>
         <p className="l-dim" style={{ marginTop: 6 }}>Проверьте один файл и подтвердите импорт данных в магазин.</p>
         {children}
@@ -224,7 +225,7 @@ export default function StoreImportPage() {
         <span className="l-dim">· {marketplaceLabel(mp)}</span>
       </div>
 
-      <ImportScenarios key={storeId} storeId={storeId}>
+      <ImportScenarios key={storeId} storeId={storeId} csvBusy={stage === 'uploading' || stage === 'confirming'}>
 
       {/* ── Step 1–2: type hint + file ─────────────────────────────────────── */}
       {(stage === 'pick' || stage === 'uploading') && (

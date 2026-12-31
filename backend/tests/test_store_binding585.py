@@ -22,6 +22,47 @@ URL = "/api/marketplace-stores/shop/confirm-binding"
 CODE = "synthetic-only-" + "x" * 32
 
 
+def test_reissue_never_revives_older_code(monkeypatch):
+    from services import store_binding585 as service
+
+    key = ("seller", "shop", "ozon")
+    clock = SimpleNamespace(now=1000)
+    monkeypatch.setattr(service, "time", SimpleNamespace(time=lambda: clock.now))
+    old = dict(owner_user_id="seller", store_id="shop", marketplace="ozon",
+               external_account_id="old", external_store_id="7100", expires_at=1600,
+               code_sha256=hashlib.sha256(CODE.encode()).hexdigest())
+    new_code = "y" * 43
+    new = dict(old, external_account_id="new", external_store_id="7200", expires_at=1060,
+               code_sha256=hashlib.sha256(new_code.encode()).hexdigest())
+    monkeypatch.setenv(ENV, json.dumps([old]))
+    assert service._approved(*key, CODE) is not None
+    registry = [old, new]
+    for field, value in zip(("owner_user_id", "store_id", "marketplace"),
+                            ("other", "foreign", "yandex")):
+        registry.append({**old, field: value, "code_sha256": hashlib.sha256(field.encode()).hexdigest()})
+    monkeypatch.setenv(ENV, json.dumps(registry))
+    assert service._approved(*key, CODE) is None
+    assert service._approved(*key, new_code).model_dump() == new
+    for clock.now in (1060, 1061):
+        assert service._approved(*key, new_code) is None
+        assert service._approved(*key, CODE) is None
+
+
+def test_ambiguous_registry_fails_closed(monkeypatch):
+    from services.store_binding585 import _approved
+
+    row = dict(owner_user_id="seller", store_id="shop", marketplace="ozon",
+               external_account_id="cabinet", external_store_id="7100",
+               expires_at=int(time.time()) + 600, code_sha256=hashlib.sha256(CODE.encode()).hexdigest())
+    other = dict(row, store_id="other", code_sha256="a" * 64)
+    for raw in (json.dumps([row, dict(row, store_id="other")]),
+                json.dumps([row, other, dict(other, expires_at=1)]),
+                json.dumps([row, dict(row, expires_at="invalid")]),
+                '[{"store_id":"foreign",' + json.dumps(row)[1:] + ']'):
+        monkeypatch.setenv(ENV, raw)
+        assert _approved("seller", "shop", "ozon", CODE) is None
+
+
 @pytest.fixture
 def pilot(monkeypatch):
     monkeypatch.delenv(ENV, raising=False)

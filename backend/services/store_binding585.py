@@ -45,19 +45,29 @@ def _unique_fields(pairs):
 
 
 def _approved(owner, store, market, code):
+    """Registry order is issuance order (oldest first), never expiry order.
+
+    Append replacements. Only the last row per owner/store/market is eligible,
+    even if expired. Never prune it while retaining an older row for that key.
+    Reusing a digest anywhere makes the entire registry ambiguous.
+    """
     try:
         rows = _grants.validate_python(json.loads(
             os.environ.get("STORE_BINDINGS_585_JSON", "[]"), object_pairs_hook=_unique_fields))
     except (ValueError, RecursionError):
         return None
+    seen = set()
+    latest = None
+    for row in rows:
+        if row.code_sha256 in seen:
+            return None
+        seen.add(row.code_sha256)
+        if (row.owner_user_id, row.store_id, row.marketplace) == (owner, store, market):
+            latest = row
+    if latest is None or latest.expires_at <= time.time():
+        return None
     digest = hashlib.sha256(code.encode()).hexdigest()
-    matches = [row for row in rows if hmac.compare_digest(row.code_sha256, digest)]
-    if len(matches) != 1:
-        return None
-    row = matches[0]
-    if (row.owner_user_id, row.store_id, row.marketplace) != (owner, store, market):
-        return None
-    return row if row.expires_at > time.time() else None
+    return latest if hmac.compare_digest(latest.code_sha256, digest) else None
 
 
 class BindingDenied(Exception):
@@ -82,17 +92,19 @@ async def confirm_binding(db: AsyncSession, owner: str, store_id: str, code: str
             raise BindingConflict
     row = (await db.execute(
         # Read cabinet identity from the locked row, not a cached ORM instance.
-        select(Store.marketplace, Store.external_store_id, Store.marketplace_account_id,
+        select(Store.marketplace, Store.external_store_id, Store.marketplace_account_id, Store.store_key,
                Account.identity_status, Account.external_account_id)
         .join(Account, Account.id == Store.marketplace_account_id)
         .join(Workspace, Workspace.id == Account.workspace_id)
         .where(Workspace.owner_user_id == owner, Store.id == store_id,
                Account.marketplace == Store.marketplace, Store.status == "active")
-        .with_for_update()
+        # PostgreSQL FOR NO KEY UPDATE: still excludes ownership/status
+        # changes, but allows the FK KEY SHARE from a concurrent cabinet insert.
+        .with_for_update(key_share=True)
     )).one_or_none()
     if row is None:
         raise LookupError
-    market, current, account_id, identity_status, external_account_id = row
+    market, current, account_id, store_key, identity_status, external_account_id = row
     if current is not None:
         raise BindingConflict
     grant = _approved(owner, store_id, market, code)
@@ -100,6 +112,12 @@ async def confirm_binding(db: AsyncSession, owner: str, store_id: str, code: str
         raise BindingDenied
     if identity_status == 'verified':
         if external_account_id != grant.external_account_id:
+            raise BindingConflict
+        # finance569.principal uses the verified cabinet as the legacy history
+        # identity of a primary WB/Ozon store without a store ID. Never change
+        # this scope implicitly. Both IDs are independently operator-attested.
+        if (market in ('wildberries', 'ozon') and store_key == 'primary'
+                and grant.external_store_id != external_account_id):
             raise BindingConflict
     elif identity_status == 'unverified' and external_account_id is None:
         # Never unlock previous bindings through verification of a new shop.

@@ -100,6 +100,42 @@ def test_link_existing_store(monkeypatch):
     assert _run(db.get(MarketplaceStore, store.id)).external_store_id == "111"
 
 
+@pytest.mark.parametrize("existing", [True, False])
+def test_campaign_claimed_in_another_cabinet(monkeypatch, existing):
+    db = _run(_new_db())
+    _run(_seed(db, business_id="BIZ-2", store_campaign="111"))
+    user, acc, store, conn = _run(_seed(db))
+    _stub_campaigns(monkeypatch, [_C1])
+    target = {"store_id": store.id} if existing else {"new_store_label": "Новое"}
+    with pytest.raises(HTTPException) as exc:
+        _run(link_connection_campaign(conn.id, CampaignLinkRequest(campaign_id="111", **target),
+                                      current_user=user, db=db))
+    assert exc.value.status_code == 409
+    assert _run(db.scalar(select(func.count()).select_from(MarketplaceStore))) == 2
+    _run(db.refresh(store))
+    assert store.external_store_id is None
+    _run(db.close())
+
+
+def test_stale_store_cannot_overwrite_concurrent_confirmation(monkeypatch):
+    from sqlalchemy import update
+
+    db = _run(_new_db())
+    user, acc, store, conn = _run(_seed(db))
+    _stub_campaigns(monkeypatch, [_C1, _C2])
+    _run(db.execute(update(MarketplaceStore).where(MarketplaceStore.id == store.id)
+                    .values(external_store_id="222").execution_options(synchronize_session=False)))
+    _run(db.commit())
+    assert store.external_store_id is None
+    with pytest.raises(HTTPException) as exc:
+        _run(link_connection_campaign(conn.id, CampaignLinkRequest(campaign_id="111", store_id=store.id),
+                                      current_user=user, db=db))
+    assert exc.value.status_code == 409
+    _run(db.refresh(store))
+    assert store.external_store_id == "222"
+    _run(db.close())
+
+
 # 3. new store created only on explicit action
 def test_link_creates_new_store(monkeypatch):
     db = _run(_new_db()); user, acc, store, conn = _run(_seed(db, with_store=False))

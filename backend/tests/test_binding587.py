@@ -156,5 +156,74 @@ async def _exercise(url, monkeypatch):
                 assert account["identity_status"] == "verified" and not account["has_connection"]
                 assert {s["id"]: s["external_store_id"] for s in account["stores"]} == expected[market]
             print("PASS 3 cabinets, 4 distinct bindings, no API connections")
+            # The second owner still has an empty workspace after the isolation checks.
+            await _create_while_binding(engine, factory, other, stranger, monkeypatch)
     finally:
         await engine.dispose()
+
+
+async def _create_while_binding(engine, factory, client, uid, monkeypatch):
+    """Keep the workspace FK lock while a different store is being confirmed."""
+    from sqlalchemy import event
+    from sqlalchemy.util import await_only
+    from finance569.check570 import scopes570
+    from finance569.principal import owned_shops570
+    from models.marketplace_account import MarketplaceAccount
+
+    endpoint = "marketplace-accounts"
+    response = await client.post(endpoint, json={"marketplace": "ozon", "label": "Existing"})
+    assert response.status_code == 201
+    account = response.json()
+    store, = account["stores"]
+    async with factory.begin() as db:
+        existing = await db.get(MarketplaceAccount, account["id"])
+        existing.external_account_id = "7111"
+        existing.identity_status = "verified"
+    async with factory() as db:
+        before = scopes570(uid, await owned_shops570(db, uid))
+
+    code = secrets.token_urlsafe(32)
+    # Verified Ozon primary already uses the cabinet ID as its history identity.
+    grant = dict(owner_user_id=uid, store_id=store["id"], marketplace="ozon",
+                 external_account_id="7111", external_store_id="7111",
+                 code_sha256=hashlib.sha256(code.encode()).hexdigest(), expires_at=int(time.time()) + 600)
+    monkeypatch.setenv("STORE_BINDINGS_585_JSON", json.dumps([grant]))
+    inserted, locked = asyncio.Event(), asyncio.Event()
+
+    def schedule(conn, cursor, statement, params, context, many):
+        # Both barriers are AFTER successful SQL, never inferred from timing.
+        if statement.startswith("INSERT INTO marketplace_accounts"):
+            inserted.set()
+            await_only(asyncio.wait_for(locked.wait(), 10))
+        elif statement.startswith("LOCK TABLE marketplace_stores"):
+            locked.set()
+
+    async def confirm():
+        await asyncio.wait_for(inserted.wait(), 10)
+        return await client.post(f"marketplace-stores/{store['id']}/confirm-binding", json={"code": code})
+
+    event.listen(engine.sync_engine, "after_cursor_execute", schedule)
+    try:
+        created, bound = await asyncio.wait_for(asyncio.gather(
+            client.post(endpoint, json={"marketplace": "wildberries", "label": "Concurrent"}),
+            confirm(), return_exceptions=True), 30)
+    finally:
+        event.remove(engine.sync_engine, "after_cursor_execute", schedule)
+    for reply in (created, bound):
+        if isinstance(reply, BaseException):
+            raise reply
+    assert inserted.is_set() and locked.is_set()
+    assert created.status_code == 201 and bound.status_code == 200 and bound.json() == {"bound": True}
+    listing = await client.get(endpoint + "?include_stores=true")
+    assert listing.status_code == 200
+    accounts = {row["id"]: row for row in listing.json()}
+    assert set(accounts) == {account["id"], created.json()["id"]}
+    new_store, = accounts[created.json()["id"]]["stores"]
+    assert new_store["id"] != store["id"] and new_store["external_store_id"] is None
+    confirmed, = accounts[account["id"]]["stores"]
+    assert accounts[account["id"]]["external_account_id"] == "7111"
+    assert confirmed["id"] == store["id"] and confirmed["external_store_id"] == "7111"
+    async with factory() as db:
+        after = scopes570(uid, await owned_shops570(db, uid))
+    assert before and before <= after
+    print("PASS concurrent cabinet creation=201 and store confirmation=200; scope preserved")
