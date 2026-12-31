@@ -8,16 +8,16 @@ const ROOT = join(__dirname, '..')
 const requirePackage = createRequire(import.meta.url)
 const VERSIONS: Record<string, string[]> = {
   'baseline-browser-mapping': ['2.11.0'], 'brace-expansion': ['1.1.21', '5.0.12'],
-  browserslist: ['4.28.7'], 'js-yaml': ['4.3.2'], 'postcss-selector-parser': ['6.1.5'],
+  browserslist: ['4.28.7'], 'js-yaml': ['4.3.3'], 'postcss-selector-parser': ['6.1.6'],
   'caniuse-lite': ['1.0.30001806'], 'electron-to-chromium': ['1.5.393'], 'node-releases': ['2.0.51'],
-  minimatch: ['3.1.5', '11.0.1'],
+  minimatch: ['3.1.5', '11.0.31'],
 }
 const OVERRIDES = {
   'baseline-browser-mapping': '2.11.0', 'brace-expansion@^1.0.0': '1.1.21',
-  'brace-expansion@^5.0.0': '5.0.12', 'js-yaml': '4.3.2', 'postcss-selector-parser': '6.1.5',
+  'brace-expansion@^5.0.0': '5.0.12', 'js-yaml': '4.3.3', 'postcss-selector-parser': '6.1.6',
   browserslist: { '.': '4.28.7', 'caniuse-lite': '1.0.30001806',
     'electron-to-chromium': '1.5.393', 'node-releases': '2.0.51' },
-  '@typescript-eslint/typescript-estree': { minimatch: '11.0.1' },
+  '@typescript-eslint/typescript-estree': { minimatch: '11.0.31' },
 }
 type Entry = { version?: string; resolved?: string; integrity?: string }
 type Manifest = { overrides?: Record<string, string | Record<string, string>> }
@@ -103,9 +103,13 @@ describe('reviewed development parser security graph', () => {
   it('bounds globpart amplification in the parser-resolved minimatch (GHSA-g3hv-75wg-m249)', () => {
     const typed = createRequire(requirePackage.resolve('@typescript-eslint/typescript-estree/package.json'))
     const script = `const {Minimatch}=require(process.argv[1]);
-      const matcher=new Minimatch('a/**/../b/c/'.repeat(5)+'file.ts',
+      const assert=require('node:assert/strict');
+      const build=n=>new Minimatch('a/**/../b/c/'.repeat(n)+'file.ts',
         {optimizationLevel:2,braceExpandMax:8,platform:'linux'});
-      if(matcher.globParts.length>8)throw Error('globpart budget exceeded');
+      assert.equal(build(3).globParts.length,8);
+      for (const n of [4,5]) assert.throws(()=>build(n), {
+        name:'RangeError',message:"optimizationLevel 2: too many patterns from '**/..'"
+      });
       console.log('GLOBPART_BUDGET_OK')`
     // The old copy creates 32 parts from this small input. Bound the child as well as the fixture.
     const child = spawnSync(process.execPath,
@@ -176,6 +180,9 @@ describe('reviewed development parser security graph', () => {
     dangerous.push([`stale ${name} copy ${index}`, data => { data.lock.packages![path].version = old[name][index] }])
   })
   dangerous.push(
+    ['previous minimatch pin', data => { data.lock.packages!['node_modules/typed/node_modules/minimatch'].version = '11.0.1' }],
+    ['previous YAML pin', data => { data.lock.packages!['node_modules/js-yaml'].version = '4.3.2' }],
+    ['previous selector pin', data => { data.lock.packages!['node_modules/postcss-selector-parser'].version = '6.1.5' }],
     ['missing brace5 branch', data => { delete data.lock.packages!['node_modules/typed/node_modules/brace-expansion'] }],
     ['nested stale selector', data => { data.lock.packages!['node_modules/other/node_modules/postcss-selector-parser'] =
       { ...data.lock.packages!['node_modules/postcss-selector-parser'], version: '6.1.2' } }],

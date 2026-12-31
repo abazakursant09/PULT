@@ -17,6 +17,7 @@ import { THEME_BOOTSTRAP_SCRIPT } from '@/lib/theme'
 // tests that mount a single page).
 interface NavCtx { open: boolean; toggle: (trigger?: HTMLElement) => void; close: () => void }
 const NavContext = createContext<NavCtx>({ open: false, toggle: () => {}, close: () => {} })
+export const useCloseRail=()=>useContext(NavContext).close
 
 export function NavProvider({ children }: { children: React.ReactNode }) {
   const [open, setOpen] = useState(false)
@@ -135,6 +136,7 @@ export function Rail() {
         </Link>
         <DrawerClose />
       </div>
+      <div id="decision-navigation"/>
       {NAV.map((sec, i) => (
         <div key={i}>
           {sec.g && <div className="s-glabel">{sec.g}</div>}

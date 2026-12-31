@@ -1,0 +1,28 @@
+body {margin:0}
+#desk {max-width:1120px;margin:auto;padding:30px clamp(18px,4vw,48px) 60px;line-height:1.55;overflow-wrap:anywhere}
+#desk * {box-sizing:border-box}
+#desk header {border-bottom:2px solid var(--text);padding-bottom:20px}
+#desk h1 {margin:16px 0 0}
+#desk fieldset {border:0;min-width:0;margin:0;padding:24px 0}
+#desk nav,.fields {display:flex;flex-wrap:wrap;gap:12px}
+#desk .fields {margin:18px 0}
+#desk .fields label {flex:1 1 152px;font-weight:500;min-width:0}
+#desk .fields input,#desk select {display:block;width:100%;margin-top:5px;border:1px solid var(--line);padding:10px;font:inherit;color:var(--text);background:var(--surface)}
+#desk .files {background:var(--surface);padding:18px;margin:20px 0;border-block:1px solid var(--line)}
+#desk .picker{position:relative;display:inline-block}
+#desk .picker input{position:absolute;inset:0;width:100%;opacity:0;cursor:pointer}
+#desk .picker:focus-within{outline:2px solid var(--violet-text)}
+#desk .jump{margin-top:16px}
+#desk .l-btn {font:inherit;padding:8px 14px;cursor:pointer}
+#desk .main,#desk [aria-pressed=true] {background:var(--text)!important;color:var(--bg)!important;margin-right:8px}
+#desk button:disabled {opacity:.55;cursor:default}
+#desk [role=alert] {border-left:3px solid var(--danger);padding:12px;background:var(--surface)}
+#desk summary {padding:6px 0}
+#desk fieldset p {margin:14px 0;color:var(--text-2)}
+#desk ol {padding-left:22px}
+#desk li button {color:var(--violet-text);margin:0 12px;cursor:pointer}
+#desk input[type=file]::file-selector-button {color:var(--text);background:var(--surface);border:1px solid var(--line);padding:8px 12px;cursor:pointer}
+#desk .no-print details {margin-bottom:12px}
+#desk form {border-bottom:1px solid var(--line)}
+#desk :focus-visible {outline:2px solid var(--violet-text);outline-offset:3px}
+@media print {#desk .no-print,#desk summary {display:none} #desk .l-owner{padding:10px;font-size:12px} #desk .l-owner>div{break-inside:avoid}}

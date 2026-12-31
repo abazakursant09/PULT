@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest'
 
 // Reviewed compatibility slice, not a replacement for npm integrity verification
 // or an assertion that the entire dependency graph has no other advisories.
-const NEXT = '15.5.28'
+const NEXT = '15.5.31'
 const SHARP = '0.35.5'
 const VIPS = '1.3.4'
 const ROOT = join(__dirname, '..')
@@ -95,6 +95,7 @@ describe('reviewed Next/sharp security graph', () => {
   })
 
   const dangerous: [string, (fixture: Fixture) => void][] = [
+    ['previous Next pin', f => { f.manifest.dependencies!.next = '15.5.28' }],
     ['old Next manifest', f => { f.manifest.dependencies!.next = '15.5.22' }],
     ['old eslint config', f => { f.manifest.devDependencies!['eslint-config-next'] = '15.5.22' }],
     ['old sharp manifest', f => { f.manifest.dependencies!.sharp = '0.34.5' }],

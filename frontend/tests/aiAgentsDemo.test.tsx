@@ -55,15 +55,34 @@ it('returns the same clearly illustrative reply without randomness, transport or
   expect(screen.queryByText(pricingReply)).not.toBeInTheDocument()
 })
 
-it('uses sample wording for every agent instead of current-market or customer analysis claims', () => {
-  render(<AIAgentsPage />)
-  for (const name of ['Ценообразование', 'Отзывы', 'Юридический', 'Товары', 'Финансы', 'Реклама']) {
+const demos = [
+  ['Ценообразование', 'цены'], ['Отзывы', 'отзыва'], ['Юридический', 'условий'],
+  ['Товары', 'товара'], ['Финансы', 'расходов'], ['Реклама', 'рекламы'],
+] as const
+
+it.each(demos)('uses only illustrative, local wording for %s', (name, topic) => {
+    render(<AIAgentsPage />)
     fireEvent.click(screen.getByRole('button', { name: new RegExp(`^${name}`) }))
+    expect(input()).toHaveAttribute('placeholder', `Спросить у агента «${name}»...`)
     expect(document.body.textContent).not.toMatch(/По данным на сегодня|медианная цена|1 240|1 490|1 190|22%|Анализирую конкурентов|Отслеживаю изменения|Проанализирую ваши|Разберём финансовые показатели вашего магазина/)
     expect(screen.getByRole('note', { name: 'Демонстрационный режим' })).toBeVisible()
     send('Synthetic sample question')
     act(() => { vi.advanceTimersByTime(1200) })
+    expect(screen.getByText(new RegExp(`^Демо-сценарий ${topic}:`))).toBeVisible()
     expect(document.body.textContent).not.toMatch(/По данным на сегодня|медианная цена|1 240|1 490|1 190|22%/)
+    expect(fetch).not.toHaveBeenCalled()
+})
+
+it('keeps six local conversations separate when switching agents in sequence', () => {
+  render(<AIAgentsPage />)
+  for (const [name, topic] of demos) {
+    const button = screen.getByText(name, { selector: 'button *' }).closest('button')
+    expect(button).toHaveAccessibleName(new RegExp(`^${name}`))
+    fireEvent.click(button!)
+    expect(screen.queryByText(/^Демо-сценарий [^:]+:/)).not.toBeInTheDocument()
+    send(`Synthetic question: ${name}`)
+    act(() => { vi.advanceTimersByTime(1200) })
+    expect(screen.getByText(new RegExp(`^Демо-сценарий ${topic}:`))).toBeInTheDocument()
   }
   expect(fetch).not.toHaveBeenCalled()
 })

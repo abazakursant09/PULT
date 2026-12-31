@@ -7,7 +7,8 @@ export type LogisticsLine={
   countBefore?:number;countAfter?:number;unit?:string
 }
 export type LogisticsGrowth={
-  period:string|null;note:string;emptyAction:string;rows:LogisticsLine[];total?:LogisticsLine;conflict?:SourceConflict
+  comparisonBasis?:string
+  period:string|null;note:string;emptyAction:string;rows:LogisticsLine[];total?:LogisticsLine;conflict?:SourceConflict;historical?:LogisticsGrowth
 }
 const zero=BigInt(0)
 const count=(n:number|undefined)=>typeof n==='number'&&Number.isSafeInteger(n)&&n>0?BigInt(n):null
@@ -51,5 +52,5 @@ export function logisticsGrowthView(input:LogisticsGrowth|undefined){
       ? 'Сначала проверьте число однотипных операций.'
       : 'Сначала сравните средний расход и состав операций; это не подтверждение нового тарифа.')
   }
-  return {...input,total,rows,first,action,residual:residual===null?null:formatDriverMoney(residual,true)}
+  return {...input,total,rows,first,action,residual:residual===null||residual===zero?null:formatDriverMoney(residual,true)}
 }

@@ -34,6 +34,12 @@ export function getUser<T = unknown>(): T | null {
 export function clearSession(): void {
   if (typeof window === 'undefined') return
   localStorage.removeItem(USER_KEY)
+  // In server mode these are temporary mirrors, not the seller's primary archive.
+  if ('__history369' in window || process.env.NEXT_PUBLIC_FINANCE_HISTORY==='1') {
+    for (const key of Object.keys(localStorage)) {
+      if (/^(owner239|cost82|forecast87|choice148):/.test(key)) localStorage.removeItem(key)
+    }
+  }
   purgeLegacyAuth()
 }
 

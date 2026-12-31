@@ -36,6 +36,59 @@
 .s-nav.on{background:var(--violet-dim);color:var(--text);font-weight:550}
 .s-nav:focus-visible{outline:none;box-shadow:0 0 0 1px var(--violet-text)}
 .s-nav-ic{display:inline-flex;flex:0 0 auto;opacity:.85}
+#decision-navigation:not(:empty) + div{display:none}
+#decision-navigation button{width:100%;text-align:left}
+.s-rail:has(#decision-navigation:not(:empty)){overflow-y:auto}
+#owner-pulse [hidden]{display:none!important}
+#owner-pulse .decision-tool{background:var(--panel);color:var(--text);border:1px solid var(--hair-2);border-radius:10px;padding:8px 13px;font-size:14px}
+#owner-pulse .decision-tool:hover{background:var(--violet-dim)}
+#owner-pulse .seller61{overflow-wrap:anywhere;margin-bottom:18px}
+.s63totals{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr));gap:10px}
+.s63totals button{display:grid;text-align:left;gap:3px;padding:10px 14px;border-left:3px solid var(--violet);background:var(--violet-dim);overflow-wrap:anywhere}
+.s63totals strong{font-size:21px;font-variant-numeric:tabular-nums}
+.s63totals small{opacity:.85;font-size:13px}
+.s63totals button:hover small{text-decoration:underline}
+[data-money62] [data-view62][aria-pressed=true]{background:var(--violet-dim);border-color:var(--violet)}
+[data-money62] .s61item span:first-child{min-width:0;overflow-wrap:anywhere}
+[data-money62] button:disabled{opacity:.45}
+.s61grid{display:grid;grid-template-columns:minmax(0,44fr) minmax(0,56fr);gap:24px;margin-top:14px}
+.s61item{display:flex;align-items:center;justify-content:space-between;gap:10px;text-align:left;width:100%;padding:13px 12px;border-block-start:1px solid var(--hair-2);border-inline-start:3px solid transparent}
+.s61item small,.s61hint{display:block;font-size:13px;opacity:.8;line-height:1.55}
+.s61item span:last-child{white-space:nowrap}
+.s61item[aria-pressed=true],.s61item:hover{background:var(--violet-dim)}
+.s61item[aria-pressed=true]{border-inline-start-color:var(--violet,currentColor)}
+.s61item:focus-visible,.seller61 summary:focus-visible{outline:2px solid currentColor}
+.s61grid article{border-inline-start:1px solid var(--hair-2);padding-inline-start:22px;min-width:0}
+.s61grid h3,.s61grid details,.s61grid p{margin-top:8px}
+.s61grid h3{font-weight:650;margin-top:14px}
+.s61grid h3+p{margin-top:2px}
+.s61grid summary{cursor:pointer;text-decoration:underline;text-underline-offset:3px}
+.s61docs{padding-top:14px;border-top:1px solid var(--hair-2);margin:14px 0}
+.s61doc{display:grid;grid-template-columns:1fr 1fr 2fr;gap:10px;padding:8px 0}
+@media(max-width:800px){.s61grid,.s61doc{grid-template-columns:1fr;gap:10px}.s61grid article{border:0;padding:0}.s61item{padding:8px}}
+#owner-pulse .decision-table{width:100%;text-align:left;font-size:14px;font-variant-numeric:tabular-nums}
+#owner-pulse .decision-table :is(td,th){border-bottom:1px solid var(--hair-2);padding:11px 8px;white-space:nowrap}
+#owner-pulse .decision-table th{color:var(--text-2);font-weight:500}
+#owner-pulse .decision-table :not(:first-child){text-align:right}
+#owner-pulse .decision-table td:first-child{text-align:left}
+@media print{#owner-pulse .decision-tool,.s-rail{display:none!important}}
+#decision-print{display:none}
+@media print{
+  @page {size:A4;margin:16mm;@bottom-right{content:counter(page) " / " counter(pages);font:10pt Arial}}
+  body:has(>#decision-print){background:white!important;overflow:visible!important;height:auto!important}
+  body:has(>#decision-print)>:not(#decision-print){display:none!important}
+  #decision-print{display:block;color:#202526;font:10.5pt/1.36 Arial,sans-serif;overflow-wrap:anywhere}
+  #decision-print article+article{break-before:page}
+  #decision-print :is(header,footer){color:#665436;border-bottom:1pt solid #b59863;padding:2mm 0;font:9pt Arial}
+  #decision-print h1{font: bold 20pt Arial;margin:5mm 0 2mm}
+  #decision-print h2{font:bold 13pt Arial;break-after:avoid;margin:5mm 0 2mm}
+  #decision-print strong{font:bold 17pt Arial;color:#21504c}
+  #decision-print p{margin:2mm 0;break-inside:avoid}
+  #decision-print table{width:100%;border-collapse:collapse;table-layout:fixed;font-size:10pt}
+  #decision-print tr{break-inside:avoid}
+  #decision-print :is(td,th){border-bottom:1px solid #ccc;padding:1.6mm;text-align:right}
+  #decision-print :is(td,th):first-child{text-align:left;width:31%}
+}
 .s-nav-ic svg{width:17px;height:17px;stroke-width:1.7}
 .s-nav.on .s-nav-ic{color:var(--violet-text);opacity:1}
 .s-rail-theme{margin-top:auto;padding:12px 4px 10px;border-top:1px solid var(--hair)}

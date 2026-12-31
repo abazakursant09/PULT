@@ -11,7 +11,6 @@ type Priority = {
 }
 
 const zero=BigInt(0)
-const logisticsMeasure='В следующем сопоставимом отчёте сравните расход по этой статье с текущим периодом.'
 const adsMeasure='В следующем отчёте сравните рублёвый расход по этой статье после сторно.'
 const promoMeasure='В следующем отчёте сверьте отдельную рублёвую сумму скидки за счёт продавца.'
 const sources=(refs:string[])=>Array.from(new Set(refs.filter(ref=>ref.trim())))
@@ -32,6 +31,15 @@ export function financePreviewPriority(result:NativeFinancePreview):Priority|nul
       refs:sources(conflict.item.refs),confirmed:false}
   }
 
+  const missingAccruals=result.documentReview?.missingOzonAccrualPeriods
+  if(missingAccruals?.length){
+    return {section:'logistics',label:'Нужен отчёт по начислениям Ozon',status:'missing-data',
+      period:missingAccruals.map(period=>period.replace('/',' — ')).join(', '),
+      action:result.documentReview!.calculation,
+      measure:'После загрузки проверьте, появились ли подтверждённые расходы и строки XLSX.',
+      refs:[],confirmed:false}
+  }
+
   const residual=skuMoneyCents(logistics?.residual)??zero
   const unallocated=residual>(logistics?.first?.change??zero)
   const delivery=unallocated?null:logistics?.first??logistics?.total
@@ -45,7 +53,8 @@ export function financePreviewPriority(result:NativeFinancePreview):Priority|nul
   if(delivery&&logistics?.action&&logisticsChange>zero&&(!sameWindow||logisticsChange>=adChange)){
     return {section:'logistics',label:delivery.label,amount:delivery.delta,action:logistics.action,
       status:'spend-increase',period:logistics.period??undefined,
-      measure:logisticsMeasure,refs:sources(delivery.refs),confirmed:true}
+      measure:`В следующем сопоставимом отчёте проверьте, как изменилась статья «${delivery.label}» относительно ${logisticsWindow ?? 'текущего периода'}.`,
+      refs:sources(delivery.refs),confirmed:true}
   }
   if(ad&&ad.deltaText&&adChange>zero){
     return {section:'ads',label:ad.label,amount:ad.deltaText,action:ad.action,

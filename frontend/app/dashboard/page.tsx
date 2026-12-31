@@ -7,6 +7,7 @@ import { SellerBar } from '@/components/seller/Shell'
 import DecisionFeedPanel from '@/components/decision-feed/DecisionFeedPanel'
 import TodayFocus from '@/components/decision-feed/TodayFocus'
 import BusinessToday from '@/components/dashboard/BusinessToday'
+import {PulseHome} from '@/components/stores/PulseHome'
 import { EmptyState } from '@/components/ui/EmptyState'
 import { Button } from '@/components/ui/button'
 import { api, type FirstRunState } from '@/lib/api'
@@ -150,13 +151,14 @@ export default function Home() {
 
   return (
     <>
-      <SellerBar title="Главная" sub={sub} />
+      <SellerBar title={firstRun?.xlsx?.length?'Центр решений':'Главная'} sub={sub} />
       <div className={`s-canvas ${styles.workspace}`}>
-        <header className={styles.heading}>
+        <header hidden={!!firstRun?.xlsx?.length} className={styles.heading}>
           <h1>Сегодня в бизнесе</h1>
           <p>Спрос, продажи, маржа и остатки — от состояния бизнеса к следующему решению.</p>
         </header>
-        <BusinessToday />
+        {!!firstRun?.xlsx?.length&&<PulseHome shops={firstRun.xlsx}/>}
+        {(!firstRun?.xlsx?.length||showDiagnosis)&&<BusinessToday />}
 
         {(firstRun?.analysis_error_count ?? 0) > 0 && (
           <div role="status" className="mb-[18px] rounded-[var(--r-sm)] border p-3.5 text-[13px] leading-relaxed"
@@ -179,7 +181,7 @@ export default function Home() {
             them straight back to the import page they had come from. Each state below is backed
             by real evidence from the server; none of them promises a time, because the runtime
             guarantees none. */}
-        {showFirstRun && <FirstRunScreen state={firstRun} />}
+        {showFirstRun && !firstRun?.xlsx?.length && <FirstRunScreen state={firstRun} />}
 
         {/* still loading → draw neither: BusinessToday shows its own loading state, and the
             first-run screen must never flash at a seller who does have a diagnosis. */}

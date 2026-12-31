@@ -1,4 +1,5 @@
 import {formatDriverMoney, skuMoneyCents, skuUnitPrice} from './money'
+import type {SkuLogistics} from './sku-logistics'
 
 export type SkuBasisRow = {
   sku:string
@@ -10,6 +11,7 @@ export type SkuBasisRow = {
   platformResult?:string
   retainedUnits?:number
   costBlocked?:string
+  expenseAudit?:{status:'verified';refs:string[];lines:{label:string;amount:string;counted:boolean;refs:string[]}[]}
 }
 export type SkuBasis = {period:string|null; rows:SkuBasisRow[]; note?:string}
 
@@ -27,6 +29,20 @@ export function skuBasisAction(row:SkuBasisRow) {
   if(!row.platformResult) return 'Сверьте удержания и сторно по этому товару.'
   if(!row.retainedUnits) return 'Уточните количество выкупленных единиц и связь возвратов с продажами.'
   return 'При желании укажите свою себестоимость, чтобы уточнить расчёт по этому товару.'
+}
+
+export function skuVerifiedLogistics(period:string|null, row:SkuBasisRow, logistics?:SkuLogistics) {
+  if(!period||period!==logistics?.period) return null
+  const rows=logistics.rows.filter(item=>item.sku===row.sku)
+  if(rows.length!==1) return null
+  const item=rows[0]
+  const [income,before,after,forward,reverse,drag]=[
+    row.realization,item.before,item.after,item.forward,item.reverse,item.drag,
+  ].map(skuMoneyCents)
+  const refs=item.refs.filter(ref=>ref.trim())
+  if(item.status==='partial'||!refs.length||income===null||before!==income||after===null||
+    forward===null||reverse===null||drag===null||forward+reverse!==drag||before-drag!==after) return null
+  return {after:item.after!,forward:item.forward!,reverse:item.reverse!,drag:item.drag!,refs,action:item.action}
 }
 
 export function quoteSkuCost(row:SkuBasisRow, rawPrice:string, rawUnitsPerSku:string) {
