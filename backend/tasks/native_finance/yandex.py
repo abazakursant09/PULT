@@ -487,7 +487,7 @@ def _subtotal(row: Row, cost: int):
     return None
 
 
-def _service_part(sheet, coverage, *, amounts=None):
+def _service_part(sheet, coverage, *, amounts=None, signed_lines=None):
     hit = single_header(sheet, (_STORE, _ACT))
     if hit is None:
         return None
@@ -519,7 +519,7 @@ def _service_part(sheet, coverage, *, amounts=None):
             raise ReportError("Не удалось определить вид услуг в детализации Маркета.")
         family = matches[0]
     total, count, stores, labels, control = ZERO, 0, set(), set(), None
-    for _, row in sheet.rows[start + 1:]:
+    for line, row in sheet.rows[start + 1:]:
         if all(v in _BLANK for v in row.values()):
             continue
         if control is not None:
@@ -542,6 +542,8 @@ def _service_part(sheet, coverage, *, amounts=None):
         total += value
         if amounts is not None:
             amounts[label] = amounts.get(label, ZERO) + value
+        if signed_lines is not None:
+            signed_lines.setdefault(label, []).append((line, value))
         count += 1
     return total, count, stores, labels, control
 

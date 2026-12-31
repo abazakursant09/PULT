@@ -28,6 +28,7 @@ def _looks_weekly(raw, *, read_book=read_xlsx):
     return False
 
 _DELIVERY = "Стоимость доставки"
+_DIRECTION_BUCKETS = ("forward", "reverse", "unknown")
 
 def _cents(value):
     if type(value) not in (str, Decimal, int):
@@ -233,12 +234,35 @@ def delivery_controls(books, weekly, weeks, *, locations=False):
                 if locations:
                     hits = [n for n,_ in logistics]
                     row["locations"] = (sheet_no,hits[:5] if len(hits)==count else [],count)
+                    if not residual and len(hits) == count:
+                        if buckets := _delivery_direction_totals(sheet.rows[head][1], logistics, kind_columns, control):
+                            row["deliveryDirections"] = buckets
         out.append(row)
     return out
 
 def _wb_logistics_kind_columns(header):
-    return tuple(c for c,v in header.items() if norm(v) in
-                 {"виды логистики, штрафов и корректировок","вид логистики, штрафов и корректировок"})
+    return tuple(c for c,v in header.items() if norm(v) in wb._DELIVERY_DIRECTION_HEADERS)
+
+
+def _delivery_direction_totals(header, logistics, kind_columns, control):
+    # Called only after the whole report has reconciled; classify each proven
+    # expense once. A missing, unfamiliar or ambiguous field is not a direction.
+    shipping = [col for col, value in header.items() if wb._CHARGE_COLUMNS.get(norm(value)) == "logistics"]
+    if len(shipping) != 1:
+        return None
+    direction_col = kind_columns[0] if len(kind_columns) == 1 else None
+    buckets = {kind: {"cents": 0, "count": 0, "rows": []} for kind in _DIRECTION_BUCKETS}
+    for number, line in logistics:
+        cents = _cents(cell_money(line.get(shipping[0])))
+        if cents is None or cents < 0:
+            return None
+        key = wb._DELIVERY_DIRECTIONS.get(norm(line.get(direction_col)), "unknown")
+        bucket = buckets[key]
+        bucket["cents"] += cents
+        bucket["count"] += 1
+        if len(bucket["rows"]) < 5:
+            bucket["rows"].append(number)
+    return buckets if sum(part["cents"] for part in buckets.values()) == _cents(control) else None
 
 def _wb_unverified_storno(row, kind_columns):
     return any(re.search(r"\bсторно\b",norm(row.get(c))) for c in kind_columns)

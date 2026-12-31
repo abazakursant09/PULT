@@ -148,12 +148,39 @@ async def attach_plan(result, files, key, market, store, filename, registry_path
         docs=result["documentReview"]["documents"]
         require(any(d["status"]=="accepted" for d in docs) and
                 all(d["status"] in ("accepted","duplicate") for d in docs), "documents")
-        require(not any((result.get(k) or {}).get("conflict") for k in ("adReview","logisticsGrowth")), "conflict")
+        require(not any((result.get(k) or {}).get("conflict") for k in ("adReview","logisticsGrowth","promoFunding")), "conflict")
         current=scope(market,store,files,result["intake"]["periods"])
         bindings,snapshots,funds=await run_in_threadpool(_read_snapshot,filename,registry_path,key,current)
         for internal,expected in bindings.items():
             active,_=await owned(internal)
             require((active.marketplace,active.external_store_id)==expected,"binding")
+        snapshot = snapshots[market,store]
+        if (snapshot.get("owner")==funds["owner"] and "supplements" in snapshot
+                and snapshot.get("asOf")==funds.get("asOf")==current[2][-1].split('/')[-1]
+                and funds.get("stores",{}).get(market)==store):
+            from .owner_watch import verified
+            from .owner_profit import project as profit_projection
+            basis = await run_in_threadpool(profit_projection, current, funds["owner"], snapshot["supplements"])
+            if basis:
+                result["profitBasis"] = basis
+            metrics=await run_in_threadpool(verified,current,funds["owner"],snapshot["supplements"])
+            if metrics:
+                result["reviewedMetrics"]=metrics
         result["ownerPlan"]=await run_in_threadpool(plan,snapshots,funds)
+        if "supplements" in snapshot:
+            from .pilot_report import supplement_sections
+            try:
+                sections = await run_in_threadpool(supplement_sections, result, current,
+                                                   funds["owner"], snapshot, snapshot["supplements"])
+                if "evidence" in snapshot["supplements"]:
+                    from .verified_offers import project
+                    result.update(await run_in_threadpool(project, current, funds["owner"], snapshot["supplements"]))
+                if any(k in snapshot["supplements"] for k in ("cycles","allocation")):
+                    from .promo_cycle import cycle
+                    result.update(await run_in_threadpool(cycle,snapshots,funds["owner"],(market,store)))
+            except (ValueError,TypeError,KeyError,AttributeError,IndexError,ArithmeticError,RecursionError):
+                sections = [dict(key="review", title="Дополнительные расчёты",
+                                 action="Проверьте состав и формат подтверждённых данных.", lines=[])]
+            result["pilotSections"] = [dict(s,key="pilot-"+s["key"]) for s in sections]
     except (HTTPException,OSError,ValueError,TypeError,KeyError,AttributeError,IndexError,OverflowError,RecursionError):
         return

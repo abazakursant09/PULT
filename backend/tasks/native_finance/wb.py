@@ -29,6 +29,9 @@ _CHARGE_COLUMNS = {
     "удержания": "withholdings",
     "корректировка вознаграждения вайлдберриз (вв)": "adjustments",
 }
+_DELIVERY_DIRECTION_HEADERS = ("виды доставок, штрафов и корректировок вв",
+                               "виды логистики, штрафов и корректировок", "вид логистики, штрафов и корректировок")
+_DELIVERY_DIRECTIONS = {"к клиенту при продаже": "forward", "от клиента при возврате": "reverse"}
 # Recognizable settlement components NOT explained by the five groups. Do not
 # subtract commission/acquiring again: the goods column already includes them.
 _OTHER_COSTS = {"хранение", "общая сумма штрафов", "платная приемка", "услуга по обработке товара",

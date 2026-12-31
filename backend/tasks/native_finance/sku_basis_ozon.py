@@ -78,7 +78,7 @@ def _sold_without_returns(sheet, operations):
     return {sku: n for sku, n in sold_units.items() if sku not in excluded and 0 < n <= 2**53 - 1}
 
 
-def build(books, store):
+def build(books, store, *, selected_period=None):
     """Use parsed sheets after independent store binding; never bind from SKU or document ID."""
     if not store:
         return {"period": None, "rows": [], "note": "Магазин Ozon не подтверждён."}
@@ -98,6 +98,8 @@ def build(books, store):
             if len(matches) != 1:
                 raise ReportError("В файле несколько таблиц реализации Ozon.")
             sheet, report, ops = matches[0]
+            if selected_period is not None and report.scope != selected_period:
+                continue
             docs = [ref for basis, ref, amount in report.evidence
                     if basis == ozon.DOCUMENT_BASIS and amount == report.total]
             if len(docs) != 1 or not report.scope or report.reported_total != report.total:

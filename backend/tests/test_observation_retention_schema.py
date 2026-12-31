@@ -8,7 +8,9 @@ observation tables, no advisory lock, and the scheduler is untouched.
 """
 from __future__ import annotations
 
+import ast
 import os
+import re
 import sqlite3
 from pathlib import Path
 
@@ -21,7 +23,7 @@ from config import Settings, settings
 from models.marketplace_price_observation import MarketplacePriceObservation as MPO
 from models.marketplace_promotion_observation import MarketplacePromotionObservation as PO
 
-HEAD = "ejp1a2b3c4d01"
+HEAD = "fhi1a2b3c4d01"
 PRIOR = "eco1a2b3c4d01"
 _BACKEND = Path(__file__).resolve().parents[1]
 
@@ -134,6 +136,58 @@ _RETENTION_PKG = "services/marketplace/retention/"
 _RECOVERY_PKG = "services/marketplace/recovery/"   # SECURITY-2D-1C-B — peer sanctioned advisory-lock sweep
 
 
+_KEY_LOCK = """if lock:
+    token = int.from_bytes(digest[:8], 'big', signed=True)
+    await db.execute(text("SELECT pg_advisory_xact_lock(CAST(:lock AS bigint))"), {'lock': token})
+"""
+_HISTORY_LOCKS = {
+    "finance569/pg570.py": {
+        "init570": 'await db.execute(text("SELECT pg_advisory_xact_lock(570, 0)"))',
+        "_resolve": _KEY_LOCK,
+    },
+}
+
+
+def _only_history_locks(rel, source):
+    # Match the entire awaited statement including literal SQL and parameter binding.
+    # Count raw mentions too: an extra call, even a duplicate, must fail closed.
+    expected = _HISTORY_LOCKS.get(rel)
+    if not expected or len(re.findall(r"pg_(?:try_)?advisory", source, re.I)) != len(expected):
+        return False
+    pending = dict(expected)
+    for fn in ast.parse(source).body:
+        if not isinstance(fn, ast.AsyncFunctionDef) or fn.name not in pending:
+            continue
+        wanted = ast.dump(ast.parse(pending[fn.name]).body[0])
+        # Direct statements only: a nested function must not inherit the exception.
+        if any(ast.dump(node) == wanted for node in fn.body):
+            del pending[fn.name]
+    return not pending
+
+
+def test_history_lock_exceptions_are_exact():
+    rel = "finance569/pg570.py"
+    source = """async def init570(db):
+    await db.execute(text("SELECT pg_advisory_xact_lock(570, 0)"))
+
+async def _resolve(db, *, lock=False):
+    if lock:
+        token = int.from_bytes(digest[:8], 'big', signed=True)
+        await db.execute(text("SELECT pg_advisory_xact_lock(CAST(:lock AS bigint))"), {'lock': token})
+"""
+    assert _only_history_locks(rel, source)
+    assert not _only_history_locks("finance569/other.py", source)
+    assert not _only_history_locks("finance569/migrate570.py", source)
+    assert not _only_history_locks(rel, source.replace("_resolve", "_append"))
+    assert not _only_history_locks(rel, source.replace("if lock:", "if True:"))
+    assert not _only_history_locks(rel, source.replace("digest[:8]", "digest[1:9]"))
+    assert not _only_history_locks(rel, source.replace("570, 0", "570, 1"))
+    assert not _only_history_locks(rel, source.replace("pg_advisory", "pg_try_advisory"))
+    assert not _only_history_locks(rel, source.replace("bigint))", "bigint)); SELECT 1"))
+    assert not _only_history_locks(rel, source.replace(": token}", ": lock}"))
+    assert not _only_history_locks(rel, source + source.splitlines()[-1])
+
+
 def test_only_the_retention_package_deletes_or_locks():
     # The actual DELETE against the observation tables and the advisory lock live ONLY in the retention
     # package. The scheduler (2.5E-3B) may CALL run_observation_retention, but must not delete/lock itself.
@@ -144,14 +198,15 @@ def test_only_the_retention_package_deletes_or_locks():
         # SECURITY-2D-1C-B added a SECOND sanctioned advisory-lock sweep (read-only recovery); it is a
         # peer of retention and allowed to take an advisory lock, but it never DELETEs observations.
         if rel.startswith(("tests/", "models/")) or "alembic/versions/" in rel \
-                or rel.startswith(_RETENTION_PKG) or rel.startswith(_RECOVERY_PKG):
+                or rel.startswith(_RETENTION_PKG):
             continue
-        low = open(path, encoding="utf-8").read().lower()
-        if "delete from marketplace_price_observations" in low \
-                or "delete from marketplace_promotion_observations" in low:
+        source = _read(rel)
+        low = source.lower()
+        if re.search(r'delete\s+from\s+(?:[\w".]+\.)?"?marketplace_(?:price|promotion)_observations', low):
             offenders.append(rel)   # DELETE of observations stays retention-only
         elif ("pg_advisory" in low or "pg_try_advisory" in low) and not rel.startswith(_RECOVERY_PKG):
-            offenders.append(rel)
+            if not _only_history_locks(rel, source):
+                offenders.append(rel)
     assert offenders == [], offenders
 
 

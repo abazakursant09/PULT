@@ -1,0 +1,30 @@
+"""Install insert-time hashes under the transaction lock already taken by init570."""
+
+SQL575 = """
+DO $install$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_attribute
+        WHERE attrelid = 'finance_history570'::regclass
+          AND attname = 'integrity570' AND NOT attisdropped
+    ) THEN
+        ALTER TABLE finance_history570 ADD COLUMN integrity570 text;
+        UPDATE finance_history570
+        SET integrity570 = encode(sha256(convert_to(value, 'UTF8')), 'hex');
+        ALTER TABLE finance_history570 ALTER COLUMN integrity570 SET NOT NULL;
+    END IF;
+
+    CREATE OR REPLACE FUNCTION finance_history570_integrity575()
+    RETURNS trigger LANGUAGE plpgsql AS $trigger$
+    BEGIN
+        NEW.integrity570 := encode(sha256(convert_to(NEW.value, 'UTF8')), 'hex');
+        RETURN NEW;
+    END;
+    $trigger$;
+
+    DROP TRIGGER IF EXISTS integrity575 ON finance_history570;
+    CREATE TRIGGER integrity575 BEFORE INSERT ON finance_history570
+        FOR EACH ROW EXECUTE FUNCTION finance_history570_integrity575();
+END;
+$install$;
+"""

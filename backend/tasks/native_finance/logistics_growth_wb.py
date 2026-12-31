@@ -9,6 +9,11 @@ from .wb_evidence import _DELIVERY, _cents, _delivery_drivers, _summary_refs, _v
 _UPLOAD = "Выберите две соседние закрытые недели одного кабинета WB с суммами доставки в сводке."
 _SUMMARY = "Вся стоимость доставки по выбранным недельным сводкам WB, не сумма по SKU и не итог удержаний."
 _NO_SPLIT = "Прямая, обратная доставка и операции без подтверждённого направления не разделены."
+_DIRECTION_ACTIONS = {
+    "forward": ("Прямая доставка", "Сверьте начисления «к клиенту при продаже» по указанным строкам за обе недели."),
+    "reverse": ("Обратная доставка", "Сверьте начисления «от клиента при возврате» по указанным строкам за обе недели. Не прибавляйте к ним удержание за сам возврат товара."),
+    "unknown": ("Операции без подтверждённого направления", "Проверьте поле «Виды логистики, штрафов и корректировок» по указанным строкам. Без однозначной отметки не относите расходы к возвратам."),
+}
 
 
 def _rubles(cents):
@@ -29,12 +34,53 @@ def _reconciled(check, row, line, cents):
             and _cents(check["residual"]) == 0)
 
 
+def _direction_rows(checks, documents, before, after, totals, summary_refs):
+    amounts = {week: dict.fromkeys(_DIRECTION_ACTIONS, 0) for week in (before, after)}
+    counts = {week: dict.fromkeys(_DIRECTION_ACTIONS, 0) for week in (before, after)}
+    refs = {key: [] for key in _DIRECTION_ACTIONS}
+    for doc, (_, line, _, _) in sorted(documents.items(),key=lambda item: (item[1][1]['start'],item[0])):
+        check = checks[doc]
+        buckets = check.get('deliveryDirections')
+        if not buckets or buckets.keys() != _DIRECTION_ACTIONS.keys():
+            return None
+        sheet = check['locations'][0]
+        for key, part in buckets.items():
+            amounts[line['start']][key] += part['cents']
+            counts[line['start']][key] += part['count']
+            if part['count']:
+                lines = ', '.join(map(str, part['rows']))
+                more = part['count'] - len(part['rows'])
+                refs[key].append(f"Детализация WB № {doc} · {_span(line)} · лист {sheet} · строки {lines}"
+                                 + (f" и ещё {more}" if more else ''))
+    if any(sum(amounts[week].values()) != totals[week] for week in (before, after)):
+        return None
+    if not refs['forward'] and not refs['reverse']:
+        return None
+    rows = []
+    for key, (label, action) in _DIRECTION_ACTIONS.items():
+        evidence = refs[key]
+        row = dict(label=label, before=_rubles(amounts[before][key]), after=_rubles(amounts[after][key]),
+                         refs=evidence or summary_refs, action=action,
+                         note=("Направление не следует из строки; сумма входит в общий итог доставки."
+                               if key == 'unknown' and evidence else
+                               "В сверенных детализациях обеих недель нет строк этой категории."
+                               if not evidence else "Сумма из сверенных строк доставки."))
+        if key != 'unknown' and counts[before][key] and counts[after][key] and all(
+            sum(checks[doc]['deliveryDirections'][part]['count'] for part in _DIRECTION_ACTIONS)
+            == checks[doc]['locations'][2] for doc in documents
+        ):
+            row.update(countBefore=counts[before][key], countAfter=counts[after][key],
+                       unit="однотипные операции доставки")
+        rows.append(row)
+    return rows
+
+
 def wb_logistics_growth(controls, delivery_with_locations=(), *, summary_owner_confirmed=False) -> dict:
     """Use `_wb`'s complete selected summary set and its `delivery_controls` results.
 
     `summary_owner_confirmed` is the caller's independent summary-owner check;
     it never attests detail ownership. Checks are optional and cannot change
-    statement amounts. Native controls do not retain amounts by direction.
+    statement amounts. Direction subtotals require every selected detail to reconcile.
     """
     pair = _validate(controls, summary_owner_confirmed)
     out = dict(period=None, note=_SUMMARY, emptyAction=_UPLOAD, rows=[])
@@ -68,12 +114,16 @@ def wb_logistics_growth(controls, delivery_with_locations=(), *, summary_owner_c
         action = "Проверьте виды начислений и сторно в сверенных детализациях WB."
         note = "Детализации сверены со сводкой по каждому документу; повторно не прибавлены."
 
+    summary_refs = _summary_refs(documents, f"«{_DELIVERY}»")
     total_row = dict(label="Стоимость доставки по сводке WB", before=_rubles(totals[before]),
-                     after=_rubles(totals[after]), refs=_summary_refs(documents, f"«{_DELIVERY}»"), action=action)
+                     after=_rubles(totals[after]), refs=summary_refs, action=action)
     if not missing and (drivers := _delivery_drivers(checks, documents, before, after, period)):
-        total_row["refs"] += drivers["parts"][0]["refs"]
+        total_row["refs"] = summary_refs + drivers["parts"][0]["refs"]
         total_row.update(countBefore=sum(by_doc[doc]["locations"][2] for doc in controls[before]),
                          countAfter=sum(by_doc[doc]["locations"][2] for doc in controls[after]),
                          unit="операции доставки", note="Учтённые операции не равны посылкам.")
 
+    if not missing and (rows := _direction_rows(by_doc, documents, before, after, totals, summary_refs)):
+        return dict(period=period, total=total_row, rows=rows, emptyAction=action,
+                    note=f"{_SUMMARY} {note} Три части вместе равны итогу: прибавлять их к итогу не нужно.")
     return dict(period=period, note=f"{_SUMMARY} {note} {_NO_SPLIT}", emptyAction=action, rows=[total_row])

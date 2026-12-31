@@ -15,6 +15,12 @@ from tasks.native_finance.xlsx import ReportError
 from tasks.native_finance.native_intake import IntakePeriodError, IntakeReviewError, ReviewedRegistryUnavailable
 from tasks.native_finance.provenance import ProvenanceError
 from tasks.native_finance.owner_plan import attach_plan
+from tasks.native_finance.summary_history import history_fields, history
+from tasks.native_finance.delivery_watch import Change
+from tasks.native_finance.owner_watch import Goal
+from tasks.native_finance.seller_memory import save_memory, MemoryChange
+from tasks.native_finance.account_profile import profile, Update, GroupUpdate, save_groups
+import sqlite3
 
 _LIMIT = _SlidingWindow()
 _REQUEST_LIMIT = MAX_TOTAL_BYTES + 128 * 1024
@@ -61,7 +67,11 @@ def build_preview_router(*, get_db, get_current_user, owned_active_store,
             return {"enabled": False, "needsBinding": False}
         if not is_canonical_store_id(store.external_store_id):
             return {"enabled": True, "needsBinding": True, "bindingHint": _binding_hint(store.marketplace)}
-        return {"enabled": True, "needsBinding": False, **({"intakeRequired": True} if intake_builder else {})}
+        saved = await history_fields(settings.native_finance_history_path,
+                    (str(user.id),store_id,store.marketplace,store.external_store_id)) if intake_builder and settings.native_finance_history_path else {}
+        return {"enabled": True, "needsBinding": False, **saved,
+                "market": store.marketplace, "externalStoreId": store.external_store_id,
+                **({"intakeRequired": True} if intake_builder else {})}
 
 
     @router.post(_PATH)
@@ -126,7 +136,84 @@ def build_preview_router(*, get_db, get_current_user, owned_active_store,
             await attach_plan(result, raw_books, store_id, market, external_id,
                               settings.native_finance_supply_path, settings.native_finance_reviewed_exports_path,
                               lambda key: owned_active_store(db, user, key))
+        if intake_builder and request.query_params.getlist('saveSummary') == ['1']:
+            result.update(await history_fields(settings.native_finance_history_path,
+                          (str(user.id),store_id,market,external_id), result, raw_books) or {"historyUnavailable":True})
         response.headers["Cache-Control"] = "no-store"
         return result
+
+    @router.post(_PATH+'/decision')
+    async def decision(store_id:str, body:Change | Goal, response:Response, db:AsyncSession=Depends(get_db),
+                       user:User=Depends(get_current_user)):
+        path=settings.native_finance_history_path
+        if not (intake_builder and settings.native_finance_preview_enabled and path):
+            raise HTTPException(404,'История недоступна.')
+        store,_=await owned_active_store(db,user,store_id)
+        if store.marketplace not in _SHOP_GUIDANCE or not is_canonical_store_id(store.external_store_id):
+            raise HTTPException(404,'Магазин не подтверждён.')
+        response.headers['Cache-Control']='no-store'
+        try:
+            return {'history':await run_in_threadpool(history,path,
+                (str(user.id),store_id,store.marketplace,store.external_store_id),change=body)}
+        except ValueError:
+            if isinstance(body,Goal):
+                raise HTTPException(409,'Решение уже принято или сверка устарела. Обновите страницу.')
+            raise HTTPException(409,'Проверьте последнюю сверку, связь SKU и цель: экономия с затратами не может превышать доставку.')
+        except (OSError,sqlite3.Error):
+            raise HTTPException(503,'Не удалось записать решение. Повторите позже.')
+
+    @router.post(_PATH+'/memory')
+    async def memory(store_id:str, response:Response, body:MemoryChange,
+                     db:AsyncSession=Depends(get_db), user:User=Depends(get_current_user)):
+        path=settings.native_finance_history_path
+        if not (intake_builder and settings.native_finance_preview_enabled and path):
+            raise HTTPException(404,'Данные недоступны.')
+        store,_=await owned_active_store(db,user,store_id)
+        if store.marketplace not in _SHOP_GUIDANCE or not is_canonical_store_id(store.external_store_id):
+            raise HTTPException(404,'Магазин не подтверждён.')
+        response.headers['Cache-Control']='no-store'
+        try:
+            return await run_in_threadpool(save_memory,path,
+                (str(user.id),store_id,store.marketplace,store.external_store_id),body)
+        except ValueError:
+            raise HTTPException(409,'Обновите данные магазина перед записью.')
+        except (OSError,sqlite3.Error):
+            raise HTTPException(503,'Данные временно недоступны.')
+
+    @router.post(_PATH+'/groups')
+    async def groups(store_id:str, response:Response, body:GroupUpdate,
+                     db:AsyncSession=Depends(get_db), user:User=Depends(get_current_user)):
+        path=settings.native_finance_history_path
+        if not (intake_builder and settings.native_finance_preview_enabled and path):
+            raise HTTPException(404,'Группы недоступны.')
+        store,_=await owned_active_store(db,user,store_id)
+        if store.marketplace not in _SHOP_GUIDANCE or not is_canonical_store_id(store.external_store_id):
+            raise HTTPException(404,'Магазин не подтверждён.')
+        response.headers['Cache-Control']='no-store'
+        try:
+            return await run_in_threadpool(save_groups,path,
+                (str(user.id),store_id,store.marketplace,store.external_store_id),body)
+        except ValueError:
+            raise HTTPException(409,'Обновите список групп перед записью.')
+        except (OSError,sqlite3.Error):
+            raise HTTPException(503,'Группы временно недоступны.')
+
+    @router.post(_PATH+'/profile')
+    async def account(store_id:str, response:Response, body:Update|None=None,
+                      db:AsyncSession=Depends(get_db), user:User=Depends(get_current_user)):
+        path=settings.native_finance_history_path
+        if not (intake_builder and settings.native_finance_preview_enabled and path):
+            raise HTTPException(404,'Профиль недоступен.')
+        store,_=await owned_active_store(db,user,store_id)
+        if store.marketplace not in _SHOP_GUIDANCE or not is_canonical_store_id(store.external_store_id):
+            raise HTTPException(404,'Магазин не подтверждён.')
+        response.headers['Cache-Control']='no-store'
+        try:
+            return await run_in_threadpool(profile,path,
+                (str(user.id),store_id,store.marketplace,store.external_store_id),body)
+        except ValueError:
+            raise HTTPException(409,'Обновите профиль перед сохранением.')
+        except (OSError,sqlite3.Error):
+            raise HTTPException(503,'Профиль временно недоступен.')
 
     return router
