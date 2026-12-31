@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 
 const VITEST = '4.1.12'
-const VITE = '6.4.5'
+const VITE = '6.4.6'
 const ROOT = join(__dirname, '..')
 const requirePackage = createRequire(import.meta.url)
 type Entry = { version?: string; resolved?: string; integrity?: string; devDependencies?: Record<string, string> }
@@ -89,6 +89,7 @@ describe('reviewed test-toolchain security graph', () => {
     ['missing runner', f => { delete f.lock.packages!['node_modules/vitest'] }],
     ['missing Vite', f => { delete f.lock.packages!['node_modules/vite'] }],
     ['old runner', f => { f.lock.packages!['node_modules/vitest'].version = '4.0.18' }],
+    ['previous Vite pin', f => { f.lock.packages!['node_modules/vite'].version = '6.4.5' }],
     ['old Vite', f => { f.lock.packages!['node_modules/vite'].version = '6.4.3' }],
     ['nested stale Vitest', f => { f.lock.packages!['node_modules/other/node_modules/vitest'] =
       { ...f.lock.packages!['node_modules/vitest'], version: '1.6.1' } }],

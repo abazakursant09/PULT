@@ -1,15 +1,12 @@
 """Authenticated same-origin history. Mount under /api; initialize schema separately."""
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from csrf import _normalize
 from database import get_db
 from dependencies import get_current_user
-from models.marketplace_account import MarketplaceAccount as Account
-from models.marketplace_store import MarketplaceStore as Store
-from models.workspace import Workspace
+from .principal import owned_shops570
 from .pg570 import put570, restore570, revisions570, snapshot570, versions570
 
 
@@ -44,16 +41,7 @@ async def _access(request: Request, response: Response,
         if headers.get("content-type", "").partition(";")[0].strip().lower() != "application/json":
             raise HTTPException(415, "Ожидается JSON.")
 
-    rows = await db.execute(
-        select(Store.id, Store.marketplace, Store.external_store_id)
-        .join(Account, Store.marketplace_account_id == Account.id)
-        .join(Workspace, Account.workspace_id == Workspace.id)
-        .where(Workspace.owner_user_id == user.id,
-               Store.status == "active",
-               Account.marketplace == Store.marketplace,
-               Account.identity_status == "verified")
-    )
-    return db, str(user.id), [tuple(row) for row in rows if all(row)]
+    return db, str(user.id), await owned_shops570(db, user.id)
 
 
 async def _call(access, operation, *args, write=False):
