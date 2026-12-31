@@ -131,21 +131,21 @@ jobs:
           from integrity575 import verify575
           from multi571 import verify_multi
           from load572 import verify_load
+          from migration580_pg import verify_migration580
 
           # Provision only inside this job's service. No application DSN or host admin connection.
-          name = 'finance573_' + secrets.token_hex(12)
-          password = secrets.token_hex(32)
-          sql = f"""
-          CREATE ROLE {name} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD '{password}';
-          CREATE DATABASE {name} OWNER {name};
-          SELECT oid FROM pg_database WHERE datname='{name}';
-          """
-          oid = int(subprocess.check_output([
-              'docker', 'exec', '-i', container, 'psql', '-XqAt', '-v', 'ON_ERROR_STOP=1',
-              '-h', '/var/run/postgresql', '-U', 'postgres', '-d', 'pult_explain'
-          ], input=sql, text=True))
-
-          async def verify():
+          async def verify(prefix, checks):
+              name = prefix + secrets.token_hex(12)
+              password = secrets.token_hex(32)
+              sql = f"""
+              CREATE ROLE {name} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD '{password}';
+              CREATE DATABASE {name} OWNER {name};
+              SELECT oid FROM pg_database WHERE datname='{name}';
+              """
+              oid = int(subprocess.check_output([
+                  'docker', 'exec', '-i', container, 'psql', '-XqAt', '-v', 'ON_ERROR_STOP=1',
+                  '-h', '/var/run/postgresql', '-U', 'postgres', '-d', 'pult_explain'
+              ], input=sql, text=True))
               engine = create_async_engine(
                   f'postgresql+asyncpg://{name}:{password}@127.0.0.1:5432/{name}',
                   connect_args={'timeout': 5, 'ssl': False})
@@ -157,15 +157,19 @@ jobs:
                       """))).one()
                       if identity[:3] != (name, name, oid) or not 160000 <= identity[3] < 170000:
                           raise RuntimeError('Unexpected finance test database')
-                  factory = async_sessionmaker(engine, expire_on_commit=False)
-                  await verify570(factory)
-                  await verify575(factory)
-                  await verify_multi(factory)
-                  print('Finance history load:', await verify_load(factory))
+                  await checks(engine)
               finally:
                   await engine.dispose()
 
-          asyncio.run(verify())
+          async def verify_runtime(engine):
+              factory = async_sessionmaker(engine, expire_on_commit=False)
+              await verify570(factory)
+              await verify575(factory)
+              await verify_multi(factory)
+              print('Finance history load:', await verify_load(factory))
+
+          asyncio.run(verify('finance580_', verify_migration580))
+          asyncio.run(verify('finance573_', verify_runtime))
           PY
 
       - name: Real PG16 startup migrations (isolated databases)

@@ -35,9 +35,11 @@ async def verify_load(factory):
         expected = {}
         for i in range(100):
             day = date(2026, 1, 1) + timedelta(days=i)
-            key = 'owner239:' + json.dumps([scope, 'ozon', 'synthetic', f'{day}/{day}'])
+            parts = [scope, 'ozon', 'synthetic', f'{day}/{day}']
+            key = 'owner239:' + json.dumps(parts, ensure_ascii=False, separators=(',', ':'))
+            legacy = 'owner239:' + json.dumps(parts)
             value = json.dumps([str(marker), str(i), '0'])
-            rev = await call(put570, uid, shops, key, value, 0)
+            rev = await call(put570, uid, shops, legacy, value, 0)
             assert rev == 1
             expected[key] = dict(value=value, revision=1)
         return expected

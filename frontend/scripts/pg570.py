@@ -142,7 +142,10 @@ async def verify(directory):
             await init570(db)
             assert await migrate570(db,path,owner,[SHOP])==0
             assert len(await versions570(db,owner,[SHOP],key(owner)))==4
-            assert (await snapshot570(db,owner,[SHOP]))[key(owner)]['value']==NEW
+            import json
+            prefix, payload = key(owner).split(':', 1)
+            compact = prefix + ':' + json.dumps(json.loads(payload), ensure_ascii=False, separators=(',', ':'))
+            assert await snapshot570(db,owner,[SHOP]) == {compact: dict(value=NEW, revision=4)}
         print('PASS migration twice',flush=True)
         if 'pilot' in sys.argv:
             from multi571 import verify_multi

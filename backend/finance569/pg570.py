@@ -5,6 +5,7 @@ from hashlib import sha256
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from .archive209 import canonical_key
 from .check570 import _bindings, check570, scopes570
 
 
@@ -22,14 +23,32 @@ async def init570(db: AsyncSession):
     await db.execute(text(SQL575))
 
 
-def _params(uid, shops, key):
-    if not isinstance(key, str) or '\x00' in key:
-        raise ValueError('Некорректный ключ истории')
+async def _resolve(db, uid, shops, key, *, lock=False):
+    """Lock the logical identity, but continue a legacy chain under its original PK."""
+    key = canonical_key(key)
     parts = json.loads(key.partition(':')[2])
-    if not (isinstance(parts, list) and parts and isinstance(parts[0], str)
-            and parts[0] in scopes570(uid, shops)):
+    if tuple(parts[:3]) not in _bindings(uid, shops):
         raise ValueError('История магазина недоступна')
-    return dict(uid=uid, scope=parts[0], digest=sha256(key.encode()).hexdigest(), key=key)
+    digest = sha256(key.encode()).digest()
+    if lock:
+        token = int.from_bytes(digest[:8], 'big', signed=True)
+        await db.execute(text("SELECT pg_advisory_xact_lock(CAST(:lock AS bigint))"),
+                         {'lock': token})
+    # Separate statement after the lock for READ COMMITTED. No payloads here.
+    params = dict(uid=uid, scope=parts[0], digest=digest.hex(), key=key)
+    rows = await db.execute(text("""
+        SELECT DISTINCT item_key, digest FROM finance_history570
+        WHERE uid=:uid AND scope=:scope
+    """), params)
+    found = False
+    for raw, stored in rows:
+        if canonical_key(raw) != key:
+            continue
+        if found or stored != sha256(raw.encode()).hexdigest():
+            raise ValueError('Конфликт ключей финансовой истории')
+        params.update(key=raw, digest=stored)
+        found = True
+    return params, found
 
 
 def _number(n, minimum):
@@ -59,11 +78,15 @@ async def _history(db, uid, shops, *, metadata=False, target=None):
         ORDER BY scope, digest, revision
     """), params)
     result = {}
+    spellings = {}
     for scope, digest, key, value, revision, valid in rows:
         _number(revision, 1)
         if valid is not True:
             raise ValueError('Нарушена целостность истории')
-        history = result.setdefault(key, [])
+        identity = canonical_key(key)
+        if spellings.setdefault(identity, key) != key:
+            raise ValueError('Конфликт ключей финансовой истории')
+        history = result.setdefault(identity, [])
         if revision != len(history) + 1:
             raise ValueError('Нарушена последовательность версий истории')
         if not isinstance(key, str) or digest != sha256(key.encode()).hexdigest():
@@ -102,8 +125,8 @@ async def revisions570(db: AsyncSession, uid, shops) -> dict[str, int]:
 
 
 async def versions570(db: AsyncSession, uid, shops, key) -> list:
-    target = _params(uid, shops, key)
-    result = (await _history(db, uid, shops, target=target)).get(key)
+    target, _ = await _resolve(db, uid, shops, key)
+    result = (await _history(db, uid, shops, target=target)).get(canonical_key(key))
     if not result:
         raise ValueError('История ключа недоступна')
     return result
@@ -111,12 +134,8 @@ async def versions570(db: AsyncSession, uid, shops, key) -> list:
 
 async def _append(db, uid, shops, key, value, expected, restore):
     _number(expected, 0)
-    params = _params(uid, shops, key)
-    # Lock even an absent key. Read in a separate statement after the lock
-    # so READ COMMITTED observes the preceding writer's committed revision.
-    lock = int.from_bytes(bytes.fromhex(params['digest'])[:8], 'big', signed=True)
-    await db.execute(text("SELECT pg_advisory_xact_lock(CAST(:lock AS bigint))"), {'lock': lock})
-    history = (await _history(db, uid, shops, target=params)).get(key, [])
+    params, _ = await _resolve(db, uid, shops, key, lock=True)
+    history = (await _history(db, uid, shops, target=params)).get(canonical_key(key), [])
     rev = len(history)
     current = history[-1]['value'] if history else None
     if restore is not None:

@@ -92,7 +92,7 @@ def _forecast(r, store, period, scope, market):
         _require(all(b[k] is None or _money(b[k]) for k in set(b)-core))
 
 
-def _validate(key, value):
+def _key_parts(key):
     _require(isinstance(key, str))
     prefix, _, suffix = key.partition(':')
     _require(prefix in ('cost82','choice148','forecast87','owner239'))
@@ -101,9 +101,29 @@ def _validate(key, value):
              and all(map(_text, parts)))
     scope, market, store = parts[:3]
     _require(re.fullmatch('[0-9a-f]{64}', scope))
+    if prefix != 'cost82':
+        _period(parts[3])
+    return prefix, parts
+
+
+def canonical_key(key):
+    """Match JSON.stringify on the validated string array, without Unicode folding."""
+    prefix, parts = _key_parts(key)
+    result = prefix + ':' + json.dumps(parts, ensure_ascii=False, separators=(',', ':'))
+    result.encode('utf-8')  # reject unpaired surrogates before database access
+    return result
+
+
+def _unique_keys(values):
+    # Preserve the archive's original spelling for round trips, never collapse aliases.
+    _require(len({canonical_key(key) for key in values}) == len(values))
+
+
+def _validate(key, value):
+    prefix, parts = _key_parts(key)
+    scope, market, store = parts[:3]
     data = _json(value)
     if prefix == 'owner239':
-        _period(parts[3])
         _require(isinstance(data, list) and len(data) in (3,4) and all(map(_rubles, data[:3])))
         if len(data)==4:
             proof=_json(data[3])
@@ -126,7 +146,6 @@ def _validate(key, value):
                      and pair[0]>0 and pair[1]>=0)
     else:
         period = parts[3]
-        _period(period)
         _require(isinstance(data,list))
         seen = set()
         for row in data:
@@ -152,6 +171,7 @@ def save209(path: Path, account: str, values: dict[str, str]) -> int:
     _account(account)
     _require(isinstance(values,dict))
     values = values.copy()
+    _unique_keys(values)
     bindings = {_validate(k,v) for k,v in values.items()}
     payload = json.dumps(values,sort_keys=True,separators=(',',':'))
     with closing(sqlite3.connect(path)) as db, db:
@@ -184,6 +204,7 @@ def restore209(path: Path, account: str) -> dict[str, str]:
             return {}
         data = json.loads(last[0],object_pairs_hook=_object)
         _require(isinstance(data,dict))
+        _unique_keys(data)
         for k,v in data.items():
             scope,market,store = _validate(k,v)
             _require(db.execute('SELECT account,market,store FROM scopes209 WHERE scope=?',

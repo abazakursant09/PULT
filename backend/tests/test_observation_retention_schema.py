@@ -136,13 +136,15 @@ _RETENTION_PKG = "services/marketplace/retention/"
 _RECOVERY_PKG = "services/marketplace/recovery/"   # SECURITY-2D-1C-B — peer sanctioned advisory-lock sweep
 
 
-_KEY_LOCK = """await db.execute(text("SELECT pg_advisory_xact_lock(CAST(:lock AS bigint))"), {'lock': lock})"""
+_KEY_LOCK = """if lock:
+    token = int.from_bytes(digest[:8], 'big', signed=True)
+    await db.execute(text("SELECT pg_advisory_xact_lock(CAST(:lock AS bigint))"), {'lock': token})
+"""
 _HISTORY_LOCKS = {
     "finance569/pg570.py": {
         "init570": 'await db.execute(text("SELECT pg_advisory_xact_lock(570, 0)"))',
-        "_append": _KEY_LOCK,
+        "_resolve": _KEY_LOCK,
     },
-    "finance569/migrate570.py": {"migrate570": _KEY_LOCK},
 }
 
 
@@ -157,19 +159,33 @@ def _only_history_locks(rel, source):
         if not isinstance(fn, ast.AsyncFunctionDef) or fn.name not in pending:
             continue
         wanted = ast.dump(ast.parse(pending[fn.name]).body[0])
-        if any(ast.dump(node) == wanted for node in ast.walk(fn) if isinstance(node, ast.Expr)):
+        # Direct statements only: a nested function must not inherit the exception.
+        if any(ast.dump(node) == wanted for node in fn.body):
             del pending[fn.name]
     return not pending
 
 
 def test_history_lock_exceptions_are_exact():
-    rel = "finance569/migrate570.py"
-    source = "async def migrate570():\n    " + _KEY_LOCK
+    rel = "finance569/pg570.py"
+    source = """async def init570(db):
+    await db.execute(text("SELECT pg_advisory_xact_lock(570, 0)"))
+
+async def _resolve(db, *, lock=False):
+    if lock:
+        token = int.from_bytes(digest[:8], 'big', signed=True)
+        await db.execute(text("SELECT pg_advisory_xact_lock(CAST(:lock AS bigint))"), {'lock': token})
+"""
     assert _only_history_locks(rel, source)
     assert not _only_history_locks("finance569/other.py", source)
+    assert not _only_history_locks("finance569/migrate570.py", source)
+    assert not _only_history_locks(rel, source.replace("_resolve", "_append"))
+    assert not _only_history_locks(rel, source.replace("if lock:", "if True:"))
+    assert not _only_history_locks(rel, source.replace("digest[:8]", "digest[1:9]"))
+    assert not _only_history_locks(rel, source.replace("570, 0", "570, 1"))
+    assert not _only_history_locks(rel, source.replace("pg_advisory", "pg_try_advisory"))
     assert not _only_history_locks(rel, source.replace("bigint))", "bigint)); SELECT 1"))
-    assert not _only_history_locks(rel, source.replace(": lock}", ": 0}"))
-    assert not _only_history_locks(rel, source + "\n    " + _KEY_LOCK)
+    assert not _only_history_locks(rel, source.replace(": token}", ": lock}"))
+    assert not _only_history_locks(rel, source + source.splitlines()[-1])
 
 
 def test_only_the_retention_package_deletes_or_locks():

@@ -46,6 +46,13 @@ async def seed():
             db.add(MarketplaceAccount(id=m,marketplace=m,workspace_id='seller',identity_status='verified',external_account_id='acct-'+m,label='Тест'))
             if pg570:await db.flush()
             db.add(MarketplaceStore(id=m,marketplace=m,marketplace_account_id=m,store_key='primary' if m!='yandex' else 'ym',external_store_id=s,label='Учебный магазин'))
+        if pg570 and os.getenv('CASE572') == 'session580':
+            # Same external ID, label and XLSX as A, but a different workspace and owner.
+            db.add(MarketplaceAccount(id='other-ozon', marketplace='ozon', workspace_id='other',
+                identity_status='verified', external_account_id='synthetic-other', label='Тест'))
+            await db.flush()
+            db.add(MarketplaceStore(id='other-ozon', marketplace='ozon', marketplace_account_id='other-ozon',
+                store_key='primary', external_store_id='7100', label='Учебный магазин'))
         await db.commit()
     if pg570:
         from finance569.pg570 import init570
@@ -154,7 +161,11 @@ with TemporaryDirectory() as tmp:
                 if server569:
                     observed569[r.frame.page]=cookie569(r.frame.page)
                 client.cookies.clear()
+                from time import monotonic
+                started = monotonic()
                 response=client.request(r.method,r.url,headers=r.all_headers(),content=r.post_data_buffer)
+                if r.method=='POST' and path.endswith('/preview'):
+                    print('XLSX preview backend seconds:', round(monotonic()-started, 2), flush=True)
                 print(r.method,path,response.status_code,flush=True)
                 return route.fulfill(status=response.status_code,headers=dict(response.headers),body=response.content)
             if r.resource_type=='document':return route.fulfill(path=out/'journey.html',content_type='text/html')
@@ -222,7 +233,10 @@ with TemporaryDirectory() as tmp:
                 box.locator('[data-confirm72]').check(timeout=8000)
             elif os.getenv('SELLER73'):
                 shot('matched')
-            with page.expect_response(lambda r:r.request.method=='POST' and urlsplit(r.url).path.endswith('/preview')) as reply:
+            # The in-process TestClient blocks route.fulfill during the two-period import.
+            # Limit only this synthetic scenario; keep UI and other test timeouts intact.
+            budget = 120000 if pg570 and os.getenv('CASE572')=='session580' else None
+            with page.expect_response(lambda r:r.request.method=='POST' and urlsplit(r.url).path.endswith('/preview'), timeout=budget) as reply:
                 box.get_by_text('Сверить XLSX',exact=True).click()
             assert reply.value.ok,reply.value.text()[:220]
             box.get_by_text('Скачать сверку CSV').wait_for()
@@ -1697,6 +1711,8 @@ with TemporaryDirectory() as tmp:
                         from markets572 import verify
                     elif os.getenv('CASE572')=='offline':
                         from offline572 import verify
+                    elif os.getenv('CASE572')=='session580':
+                        from session580 import verify
                     else:
                         from profiles570 import verify
                     verify(page,browser,bridge,host,secret,upload,shot,out)
